@@ -1,0 +1,48 @@
+import { describe, it, expect } from 'vitest';
+import { createGame, addPlayer, play, viewFor, ranking, CFG, SAFE, SIGNS, living, type State } from '../src/engine';
+import { ALL } from '../src/i18n';
+import { runGame } from './sim';
+import { handle, type Row, type Store } from '../server/handler';
+
+const inv = (s: State) => {
+  for (const p of s.players) { expect(p.hearts).toBeGreaterThanOrEqual(0); expect(p.hearts).toBeLessThanOrEqual(CFG.hearts.max); expect(p.gold).toBeGreaterThanOrEqual(0); expect(p.goal).toBeLessThanOrEqual(CFG.goalCap); if (!p.alive) expect(p.gold).toBe(0); }
+  if (living(s).length && s.phase !== 'lobby') expect(s.players.find(p => p.id === s.leader)?.alive ?? s.phase === 'roles').toBe(true);
+};
+describe('rules', () => {
+  it('finishes 400 bot games of every size with valid state throughout', () => { for (let i = 0; i < 400; i++) { const { s } = runGame(i * 31, 4 + (i % 5), 1 + (i % 3), inv); expect(s.phase).toBe('finale'); expect(ranking(s).length).toBe(4 + (i % 5)); } });
+  it('always offers a safe door and signs that match the room', () => { runGame(5, 6, 3, s => s.groups.forEach(g => { expect(g.doors.some(d => SAFE.includes(d.room))).toBe(true); g.doors.forEach(d => { expect(d.signs.length).toBe(2); d.signs.forEach(x => expect(SIGNS[d.room]).toContain(x)); }); })); });
+  it('never sends a false clue', () => { for (let i = 0; i < 60; i++) runGame(i, 6, 3, s => { if (s.phase === 'clues') for (const p of s.players) { const g = s.groups.find(g => g.players.includes(p.id))!, c = p.clue; if (c?.kind === 'sign') expect(g.doors[c.door].signs).toContain(c.sign); if (c?.kind === 'means') expect(Object.entries(SIGNS).filter(([, v]) => v.includes(c.sign)).map(x => x[0]).sort()).toEqual([...c.rooms].sort()); if (c?.kind === 'never') expect(SIGNS[c.room]).not.toContain(c.sign); } }); });
+  it('keeps at least two players on each path', () => { for (let i = 0; i < 80; i++) runGame(i, 5, 3, s => { if (s.phase === 'clues' && s.groups.length === 2) s.groups.forEach(g => expect(g.players.filter(id => s.players.find(p => p.id === id)!.alive).length).toBeGreaterThanOrEqual(2)); }); });
+  it('has 1 servant up to 6 players and 2 from 7', () => { for (const [n, k] of [[4, 1], [6, 1], [7, 2], [8, 2]]) expect(runGame(1, n).s.players.filter(p => p.loyalty === 'servant').length).toBe(k); });
+  it('only allows repeated characters once all six are taken', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'char', char: 'thief' }, 0); expect(() => play(s, 'b', { t: 'char', char: 'thief' }, 0)).toThrow('taken'); });
+});
+describe('secrets', () => {
+  it('never puts loyalty, clues, unopened rooms or secret glory in another device’s view', () => {
+    let checked = 0;
+    for (let i = 0; i < 40; i++) runGame(i * 3, 6, 3, s => {
+      if (s.phase === 'finale') return;
+      for (const who of ['host', ...s.players.map(p => p.id)]) {
+        const v = viewFor(s, who, 0), { me, ...pub } = v, txt = JSON.stringify(pub), mine = s.players.find(p => p.id === who);
+        expect(txt).not.toMatch(/loyalty|servant|"clue"|sight|hidden|signs|"notes"|"offers"|"rng"/);
+        if (who === 'host') expect(me).toBeNull(); else { expect(me!.id).toBe(who); if (mine!.loyalty === 'hero') { expect(me!.sight).toBeNull(); expect(me!.partners).toEqual([]); expect(me!.hidden).toBe(0); } expect(me!.offers.every(o => o.from === who || o.to === who)).toBe(true); }
+        if (s.phase !== 'reveal') for (const g of pub.groups) { expect(g.votes).toBeNull(); if (g.room) expect([s.phase, g.room]).toEqual(['monster', 'monster']); }
+        if (s.phase !== 'bossReveal' && pub.boss) expect(pub.boss.choice).toBeNull();
+        if (s.phase !== 'scores') expect(txt).not.toContain('glory'); checked++;
+      }
+    });
+    expect(checked).toBeGreaterThan(5000);
+  });
+});
+export function memory(): Store & { rows: Map<string, string> } { const rows = new Map<string, string>(); return { rows, async get(c) { const r = rows.get(c); return r ? JSON.parse(r) as Row : null; }, async insert(r) { if (rows.has(r.code)) return false; rows.set(r.code, JSON.stringify(r)); return true; }, async swap(r, old) { const c = JSON.parse(rows.get(r.code)!) as Row; if (c.v !== old) return false; rows.set(r.code, JSON.stringify(r)); return true; }, async ping() {} }; }
+describe('server', () => {
+  it('runs a room: create, join together, refresh, start, reject strangers', async () => {
+    const db = memory(), h = (await handle(db, { op: 'create' })) as any; const js = (await Promise.all(['Ana', 'Ben', 'Carla', 'Duarte', 'Eva'].map(name => handle(db, { op: 'join', code: h.code, name, lang: 'pt' })))) as any[];
+    expect(js.every(j => j.token && j.view.me)).toBe(true); expect(new Set(js.map(j => j.view.me.id)).size).toBe(5);
+    expect(await handle(db, { op: 'join', code: h.code, name: 'ana' })).toEqual({ error: 'nameTaken' }); expect(await handle(db, { op: 'sync', code: h.code, token: 'nope' })).toEqual({ error: 'gone' }); expect(await handle(db, { op: 'sync', code: h.code, token: 'constructor' })).toEqual({ error: 'gone' }); expect(await handle(db, { op: 'sync', code: 'ZZZZ', token: h.token })).toEqual({ error: 'noRoom' });
+    expect(((await handle(db, { op: 'do', code: h.code, token: js[0].token, intent: { t: 'start' } })) as any).error).toBe('host'); await handle(db, { op: 'do', code: h.code, token: h.token, intent: { t: 'start' } });
+    const again = (await handle(db, { op: 'join', code: h.code, token: js[2].token })) as any; expect(again.view.me.id).toBe(js[2].view.me.id); expect(again.view.phase).toBe('roles');
+    const bad = (await handle(db, { op: 'do', code: h.code, token: js[1].token, intent: { t: 'paths' } as any })) as any; expect(bad.error).toBeTruthy(); expect(bad.view.phase).toBe('roles');
+  });
+});
+describe('texts', () => { it('has every line in three languages with the same blanks', () => { for (const [k, v] of Object.entries(ALL)) { expect(v.length, k).toBe(3); const b = v.map(x => (x.match(/\{\w+\}/g) ?? []).sort().join()); expect(new Set(b).size, k).toBe(1); } }); });
+

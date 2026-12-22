@@ -1,0 +1,38 @@
+{
+  "name": "last-torch",
+  "version": "1.0.0",
+  "description": "A dungeon party game for 4 to 8 people",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "sim": "tsx tests/sim.ts",
+    "lab": "node scripts/build-lab.mjs",
+    "fn:dev": "tsx scripts/dev-server.ts",
+    "fn:build": "esbuild server/index.ts --bundle --format=esm --target=es2022 --outfile=supabase/functions/game/index.js",
+    "fn:deploy": "npm run fn:build && npx supabase functions deploy game --project-ref ioytbcxhfiwsaadtaahe"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@fontsource/jersey-10": "^5.3.1",
+    "@fontsource/pixelify-sans": "^5.3.1",
+    "@supabase/realtime-js": "^2.121.0",
+    "next": "^16.5.3",
+    "qrcode-generator": "^2.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "private": true
+}

@@ -1,0 +1,6 @@
+project_id = "last-torch"
+
+[functions.game]
+# The function checks its own room tokens.
+verify_jwt = false
+entrypoint = "./functions/game/index.js"

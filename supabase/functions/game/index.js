@@ -1,0 +1,1299 @@
+// src/engine/config.ts
+var CFG = {
+  players: { min: 4, max: 8, twoServantsFrom: 7 },
+  hearts: { start: 3, max: 4, revive: 2, price: 3 },
+  gold: { treasure: 2, vanguardBonus: 2, campGold: 2, loot: 2, strongStrike: 2 },
+  goalCap: 6,
+  knight: { perHeart: 5 },
+  healer: { uses: 2, perHeart: 3 },
+  thief: { uses: 2, max: 3, richer: 0.75, poorer: 0.45, perRob: 3 },
+  scout: { uses: 1, perGuess: 2 },
+  merchant: { purse: 2, perDeal: 3, maxOffer: 5 },
+  bard: { uses: 1, perRoom: 2 },
+  ghostBet: 1,
+  servant: { perHeart: 1, capPerFloor: 2, dragonAlive: 3 },
+  hero: { dragonDead: 3 },
+  boss: { rounds: 3, hpPerPlayer: 2, dragonHpPerPlayer: 2.85, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
+  spoils: { perPlayer: 2, maxEach: 4 },
+  monster: { zoneWidth: 26, needShare: 0.5 },
+  loreShare: 0.35,
+  stops: 4,
+  // Seconds per phase, and the shortest a phase can last when everyone is done early.
+  time: {
+    roles: [30, 4],
+    intro: [8, 8],
+    split: [20, 4],
+    clues: [13, 5],
+    talk: [45, 5],
+    vote: [15, 4],
+    tie: [10, 4],
+    act: [20, 4],
+    monster: [10, 6],
+    reveal: [13, 13],
+    camp: [15, 5],
+    bossIntro: [6, 6],
+    bossPick: [25, 5],
+    bossReveal: [10, 10],
+    spoils: [30, 5],
+    bank: [25, 5],
+    scores: [18, 7],
+    finale: [0, 0],
+    lobby: [0, 0]
+  }
+};
+
+// src/engine/bots.ts
+var PRIOR = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
+var WORTH = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
+function belief(s, p, g) {
+  return g.doors.map((d, i) => {
+    if (p.loyalty === "servant") return Object.fromEntries(ROOMS.map((r) => [r, r === d.room ? 1 : 0]));
+    const b = { ...PRIOR };
+    const see = (sign, trust) => ROOMS.forEach((r) => b[r] *= SIGNS[r].includes(sign) ? 1 : 1 - trust);
+    if (p.clue?.kind === "sign" && p.clue.door === i) see(p.clue.sign, 1);
+    s.claims.forEach((c) => {
+      if (c.who !== p.id && c.door === i && g.players.includes(c.who)) see(c.sign, 0.75);
+    });
+    p.notes.forEach((n) => {
+      if (n.kind === "peek" && n.door === i) ROOMS.forEach((r) => {
+        const ok = n.word === "gold" ? ["treasure", "trapped"] : n.word === "danger" ? ["trap", "monster", "trapped"] : ["shrine", "empty"];
+        if (!ok.includes(r)) b[r] = 0;
+      });
+    });
+    const t = ROOMS.reduce((a, r) => a + b[r], 0) || 1;
+    ROOMS.forEach((r) => b[r] /= t);
+    return b;
+  });
+}
+var value = (b) => ROOMS.reduce((a, r) => a + b[r] * WORTH[r], 0);
+var best = (a, f) => a.reduce((m, x) => f(x) > f(m) ? x : m);
+function botOffer(s, o) {
+  const p = P(s, o.to), g = groupOf(s, p.id), v = value(belief(s, p, g)[o.door]);
+  return p.loyalty === "servant" || o.amt >= 2 || v > -0.6;
+}
+function botPhase(s, only) {
+  const bots = s.players.filter((p) => isBot(p) && (!only || p.id === only)).sort((a, b) => +(b.id === s.leader) - +(a.id === s.leader));
+  const act = (p, i) => {
+    const a = p.away;
+    try {
+      playerIntent(s, p.id, i);
+    } catch {
+    }
+    p.away = a;
+  };
+  for (const p of bots) {
+    const g = groupOf(s, p.id), lead = s.leader === p.id, sv = p.loyalty === "servant";
+    const mates = g ? liveIn(s, g).filter((q) => q.id !== p.id) : [];
+    if (!p.alive) {
+      if (s.phase === "act" || s.phase === "bossPick") {
+        const l = living(s);
+        if (l.length) act(p, { t: "bet", to: pick(s, l).id });
+      }
+      continue;
+    }
+    switch (s.phase) {
+      case "split":
+        if (lead) act(p, { t: "paths", paths: randomPaths(s) });
+        break;
+      case "talk": {
+        if (!g) break;
+        if (sv) {
+          const bad = g.doors.flatMap((d, i) => ["trap", "monster", "trapped"].includes(d.room) ? [i] : []);
+          if (bad.length && rnd(s) < 0.8) act(p, { t: "say", door: pick(s, bad), sign: pick(s, ["coins", "torch", "chant"]) });
+          else act(p, { t: "say", door: Math.floor(rnd(s) * g.doors.length), sign: pick(s, ["growl", "smoke", "scratch"]) });
+        } else if (p.clue?.kind === "sign" && rnd(s) < 0.92) act(p, { t: "say", door: p.clue.door, sign: p.clue.sign });
+        if (p.char === "scout" && p.uses && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: "peek", door: Math.floor(rnd(s) * g.doors.length) });
+        if (p.char === "merchant" && p.gold >= 1 && mates.length && rnd(s) < 0.75) {
+          const b = belief(s, p, g).map(value).map((x) => sv ? -x : x);
+          const to = pick(s, mates);
+          const o = { t: "offer", to: to.id, amt: Math.min(p.gold, 1 + Math.floor(rnd(s) * 2)), door: b.indexOf(Math.max(...b)) };
+          act(p, o);
+        }
+        break;
+      }
+      case "vote": {
+        if (!g) break;
+        if (p.char === "bard" && p.uses && mates.length && rnd(s) < 0.4) act(p, { t: "bard", to: pick(s, mates).id });
+        const v = belief(s, p, g).map((b) => (sv && rnd(s) < 0.8 ? -value(b) : value(b)) + rnd(s) * 0.5);
+        const deal = s.offers.find((o) => o.to === p.id && o.status === "yes");
+        if (deal) v[deal.door] += 1.2;
+        p.notes.forEach((n) => {
+          if (n.kind === "vote") v[n.door] += 0.5;
+        });
+        act(p, { t: "vote", door: v.indexOf(Math.max(...v)) });
+        break;
+      }
+      case "tie":
+        if (lead && g) {
+          const b = belief(s, p, g).map(value);
+          act(p, { t: "tie", door: best(g.tied, (i) => sv ? -b[i] : b[i]) });
+        }
+        break;
+      case "act": {
+        if (!g || g.winner === null) break;
+        const b = belief(s, p, g)[g.winner], risk = b.trap + b.monster + b.trapped;
+        if (lead && mates.length) act(p, { t: "vanguard", to: pick(s, mates).id });
+        if (p.char === "knight" && p.hearts + (p.freeHit ? 1 : 0) > 1 && mates.length && risk > 0.35 && rnd(s) < (sv ? 0.25 : 0.85)) act(p, { t: "target", to: s.vanguardPick && s.vanguardPick !== p.id && mates.some((q) => q.id === s.vanguardPick) && rnd(s) < 0.8 ? s.vanguardPick : pick(s, mates).id });
+        if (p.char === "healer") {
+          const w = [...mates].filter((q) => q.hearts < CFG.hearts.max);
+          if (w.length && rnd(s) < (sv ? 0.4 : 0.75)) act(p, { t: "target", to: best(w, (q) => -q.hearts).id });
+        }
+        if (p.char === "thief" && p.hearts > 1) {
+          const w = mates.filter((q) => q.gold > 1);
+          if (w.length && rnd(s) < 0.75) act(p, { t: "target", to: best(w, (q) => q.gold).id });
+        }
+        if (p.char === "scout") act(p, { t: "guess", room: sv && rnd(s) < 0.4 ? pick(s, ROOMS) : best(ROOMS, (r) => b[r]) });
+        break;
+      }
+      case "monster":
+        if (g && g.doors[g.winner].room === "monster") act(p, { t: "swing", pos: rnd(s) < (sv ? 0.3 : 0.62) ? g.zone + 5 : 0 });
+        break;
+      case "camp":
+        if (lead) {
+          const l = living(s);
+          act(p, { t: "camp", pick: sv || l.reduce((a, q) => a + q.hearts, 0) / l.length > 2.7 ? "gold" : "hearts" });
+        }
+        break;
+      case "bossPick": {
+        const b = s.boss, r = rnd(s), rich = Math.max(...living(s).map((q) => q.gold)) === p.gold && p.gold > 0;
+        if (sv) {
+          act(p, { t: "boss", act: r < 0.4 ? "guard" : r < 0.75 ? "loot" : "strike" });
+          break;
+        }
+        const scared = p.hearts === 1 && r < (b.kind === "dragon" && rich ? 0.6 : 0.4);
+        act(p, { t: "boss", act: scared ? "guard" : r > 0.9 && p.hearts > 2 ? "loot" : p.gold >= 2 && rnd(s) < (b.kind === "dragon" ? 0.65 : 0.35) ? "strong" : "strike" });
+        break;
+      }
+      case "spoils":
+        if (lead) {
+          const l = living(s), r = Object.fromEntries(l.map((q) => [q.id, 1]));
+          let left = spoilsPot(s) - l.length;
+          while (left > 0) {
+            const c = l.filter((q2) => r[q2.id] < CFG.spoils.maxEach), q = r[p.id] < CFG.spoils.maxEach && rnd(s) < 0.5 ? p : pick(s, c);
+            r[q.id]++;
+            left--;
+          }
+          act(p, { t: "spoils", split: r });
+        }
+        break;
+      case "bank": {
+        const h = p.hearts <= 2 && p.gold >= CFG.hearts.price && !last(s) ? 1 : 0;
+        const rest = p.gold - h * CFG.hearts.price;
+        const keep = Math.min(rest, rnd(s) < 0.5 ? 2 : 0);
+        act(p, { t: "bank", hearts: h, bank: rest - keep });
+        break;
+      }
+    }
+  }
+}
+
+// src/engine/core.ts
+var SIGNS = {
+  treasure: ["coins", "torch", "silence"],
+  trapped: ["coins", "scratch", "silence"],
+  trap: ["silence", "scratch", "drip"],
+  monster: ["growl", "smoke", "scratch"],
+  shrine: ["chant", "torch", "drip"],
+  empty: ["silence", "drip", "smoke"]
+};
+var ROOMS = Object.keys(SIGNS);
+var ALL_SIGNS = ["coins", "torch", "silence", "scratch", "drip", "growl", "smoke", "chant"];
+var CHARS = ["knight", "healer", "thief", "scout", "merchant", "bard"];
+var BOTS = ["Tom\xE9", "In\xEAs", "Lola", "Rui", "Nuria", "Beppo", "Olga", "Kit", "Z\xE9", "Marta"];
+var Rule = class extends Error {
+};
+var no = (m) => {
+  throw new Rule(m);
+};
+function rnd(s) {
+  s.rng = s.rng + 1831565813 | 0;
+  let t = Math.imul(s.rng ^ s.rng >>> 15, 1 | s.rng);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+}
+var pick = (s, a) => a[Math.floor(rnd(s) * a.length)];
+function shuffle(s, a) {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd(s) * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+}
+var weighted = (s, w) => {
+  let r = rnd(s) * w.reduce((a, x) => a + x[1], 0);
+  for (const [k, n] of w) if ((r -= n) < 0) return k;
+  return w[0][0];
+};
+var P = (s, id) => s.players.find((p) => p.id === id);
+var living = (s) => s.players.filter((p) => p.alive);
+var groupOf = (s, id) => s.groups.find((g) => g.players.includes(id));
+var liveIn = (s, g) => g.players.map((i) => P(s, i)).filter((p) => p.alive);
+var isBot = (p) => p.bot || p.away;
+var last = (s) => s.floor === s.floors - 1;
+function createGame(seed, lang2 = "en") {
+  return {
+    v: 1,
+    rng: seed | 0,
+    phase: "lobby",
+    start: 0,
+    deadline: 0,
+    pausedLeft: null,
+    speed: 1,
+    hostLang: lang2,
+    floors: 2,
+    floorsSet: false,
+    floor: 0,
+    stop: 0,
+    themes: [],
+    leader: null,
+    players: [],
+    groups: [],
+    paths: null,
+    ready: [],
+    act: {},
+    vanguardPick: null,
+    tiePick: null,
+    offers: [],
+    claims: [],
+    heartsLost: 0,
+    boss: null,
+    campPick: null,
+    campDone: null,
+    split: null,
+    bank: {},
+    dragonDead: null,
+    wiped: false,
+    before: {},
+    seq: 1,
+    hist: [],
+    force: null
+  };
+}
+var themesFor = (n) => n === 1 ? ["road"] : n === 2 ? ["road", "lair"] : ["road", "halls", "lair"];
+function addPlayer(s, id, name, lang2, bot = false) {
+  if (s.phase !== "lobby") no("started");
+  if (s.players.length >= CFG.players.max) no("full");
+  name = name.replace(/\s+/g, " ").trim().slice(0, 12);
+  if (!name) no("name");
+  if (s.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) no("nameTaken");
+  s.players.push({
+    id,
+    name,
+    char: null,
+    lang: lang2,
+    bot,
+    away: false,
+    hearts: 0,
+    gold: 0,
+    glory: 0,
+    hidden: 0,
+    banked: 0,
+    alive: true,
+    loyalty: "hero",
+    goal: 0,
+    servantFloor: 0,
+    uses: 0,
+    freeHit: false,
+    clue: null,
+    notes: [],
+    stats: { lost: 0, dmg: 0, robbed: 0, healed: 0, shielded: 0, deaths: 0 }
+  });
+  if (bot) P(s, id).char = pick(s, CHARS.filter((c) => charFree(s, id, c)));
+  defaultFloors(s);
+  s.v++;
+}
+var defaultFloors = (s) => {
+  if (!s.floorsSet) s.floors = s.players.length >= 6 ? 3 : 2;
+};
+function charFree(s, id, c) {
+  const others = s.players.filter((p) => p.id !== id).map((p) => p.char);
+  return !others.includes(c) || CHARS.every((k) => others.includes(k));
+}
+var READY_PHASES = ["roles", "clues", "talk", "scores"];
+function waiting(s) {
+  const hum = s.players.filter((p) => !isBot(p)), out = (f) => hum.filter(f).map((p) => p.id);
+  const lead = (done) => done || !s.leader || isBot(P(s, s.leader)) ? [] : [s.leader];
+  switch (s.phase) {
+    case "roles":
+    case "clues":
+    case "talk":
+    case "scores":
+      return out((p) => !s.ready.includes(p.id));
+    case "vote":
+      return out((p) => p.alive && groupOf(s, p.id)?.votes[p.id] === void 0);
+    case "act":
+      return out((p) => p.alive ? !s.ready.includes(p.id) : !s.act[p.id]?.bet);
+    case "monster":
+      return out((p) => {
+        const g = groupOf(s, p.id);
+        return p.alive && !!g && g.doors[g.winner].room === "monster" && g.swings[p.id] === void 0;
+      });
+    case "bossPick":
+      return out((p) => p.alive ? !s.boss.choice[p.id] : !s.act[p.id]?.bet);
+    case "bank":
+      return out((p) => p.alive && !s.bank[p.id]);
+    case "tie":
+      return lead(s.tiePick !== null);
+    case "split":
+      return lead(!!s.paths);
+    case "camp":
+      return lead(!!s.campPick);
+    case "spoils":
+      return lead(!!s.split);
+    default:
+      return ["-"];
+  }
+}
+function settle(s, now) {
+  if (s.pausedLeft !== null || s.phase === "lobby" || s.phase === "finale") return;
+  if (READY_PHASES.includes(s.phase) && !s.players.some((p) => !isBot(p))) return;
+  if (waiting(s).length === 0) s.deadline = Math.min(s.deadline, Math.max(now, s.start + CFG.time[s.phase][1] * 1e3 * s.speed));
+}
+function enter(s, phase, now) {
+  s.phase = phase;
+  s.start = now;
+  s.ready = [];
+  s.deadline = now + CFG.time[phase][0] * 1e3 * s.speed;
+  if (phase === "finale" || phase === "lobby") s.deadline = 0;
+  botPhase(s);
+  settle(s, now);
+}
+function award(p, n) {
+  p.glory += n;
+}
+function goal(p, n) {
+  const g = Math.min(n, CFG.goalCap - p.goal);
+  if (g > 0) {
+    p.goal += g;
+    award(p, g);
+  }
+}
+function hurt(s, id, n, ev, shields) {
+  let p = P(s, id);
+  if (!p.alive || n <= 0) return;
+  const k = shields[id] ? P(s, shields[id]) : null;
+  if (k && k.alive && k.id !== id) {
+    ev.push({ k: "block", by: k.id, to: id, n });
+    goal(k, n * CFG.knight.perHeart);
+    k.stats.shielded += n;
+    p = k;
+  }
+  if (p.char === "knight" && p.freeHit) {
+    p.freeHit = false;
+    ev.push({ k: "armor", who: p.id });
+    n--;
+  }
+  n = Math.min(n, p.hearts);
+  if (n <= 0) return;
+  p.hearts -= n;
+  p.stats.lost += n;
+  s.heartsLost += n;
+  ev.push({ k: "hit", who: p.id, n });
+  if (p.loyalty !== "servant") {
+    for (const v of s.players) if (v.loyalty === "servant") {
+      const g = Math.min(n * CFG.servant.perHeart, CFG.servant.capPerFloor - v.servantFloor);
+      v.servantFloor += g;
+      v.hidden += g;
+    }
+  }
+  if (p.hearts === 0) {
+    p.alive = false;
+    p.stats.deaths++;
+    ev.push({ k: "death", who: p.id, n: p.gold });
+    p.gold = 0;
+    if (s.leader === p.id) crown(s);
+  }
+}
+function crown(s) {
+  const l = living(s);
+  if (!l.length) return;
+  const m = Math.min(...l.map((p) => p.glory));
+  s.leader = pick(s, l.filter((p) => p.glory === m)).id;
+}
+function heal(p, n) {
+  const g = Math.min(n, CFG.hearts.max - p.hearts);
+  if (g > 0) p.hearts += g;
+  return Math.max(0, g);
+}
+function bets(s, ev) {
+  const hit = new Set(ev.filter((e) => e.k === "hit").map((e) => e.who));
+  for (const [id, a] of Object.entries(s.act)) if (a.bet && !P(s, id).alive && hit.has(a.bet)) {
+    award(P(s, id), CFG.ghostBet);
+    ev.push({ k: "bet", who: id });
+  }
+}
+function startFloor(s, now) {
+  s.stop = 0;
+  s.paths = null;
+  s.boss = null;
+  s.wiped = false;
+  s.groups = [];
+  s.campPick = null;
+  s.campDone = null;
+  for (const p of s.players) {
+    if (!p.alive) {
+      p.alive = true;
+      p.hearts = CFG.hearts.revive;
+    }
+    p.goal = 0;
+    p.servantFloor = 0;
+    p.freeHit = p.char === "knight";
+    if (p.char === "merchant") p.gold += CFG.merchant.purse;
+    p.uses = p.char === "healer" ? CFG.healer.uses : p.char === "thief" ? CFG.thief.uses : p.char === "scout" ? CFG.scout.uses : p.char === "bard" ? CFG.bard.uses : 0;
+  }
+  if (s.floor === 0) s.leader = pick(s, s.players).id;
+  else crown(s);
+  enter(s, "intro", now);
+}
+var DANGER = {
+  road: [["treasure", 16], ["trapped", 26], ["trap", 24], ["monster", 26], ["empty", 8]],
+  halls: [["treasure", 14], ["trapped", 30], ["trap", 28], ["monster", 22], ["empty", 6]],
+  lair: [["treasure", 12], ["trapped", 32], ["trap", 24], ["monster", 28], ["empty", 4]]
+};
+function makeDoors(s, count) {
+  const th = s.themes[s.floor];
+  const kinds = [weighted(s, [["treasure", 46], ["shrine", 26], ["empty", 28]])];
+  while (kinds.length < count) {
+    const k = weighted(s, DANGER[th]);
+    if (!kinds.includes(k)) kinds.push(k);
+  }
+  if (s.force) kinds.fill(s.force);
+  return shuffle(s, kinds).map((room) => ({ room, signs: shuffle(s, SIGNS[room]).slice(0, 2) }));
+}
+function dealClues(s, g) {
+  const pool = shuffle(s, g.doors.flatMap((d, i) => d.signs.map((sign) => ({ kind: "sign", door: i, sign }))));
+  const present = [...new Set(g.doors.flatMap((d) => d.signs))];
+  const means = shuffle(s, present).map((sign) => ({ kind: "means", sign, rooms: ROOMS.filter((r) => SIGNS[r].includes(sign)) }));
+  const never = shuffle(s, [...new Set(g.doors.map((d) => d.room))].flatMap((room) => ALL_SIGNS.filter((x) => !SIGNS[room].includes(x)).map((sign) => ({ kind: "never", sign, room }))));
+  const heroes = shuffle(s, liveIn(s, g).filter((p) => p.loyalty === "hero"));
+  heroes.forEach((p, i) => {
+    const lore = i > 0 && (rnd(s) < CFG.loreShare || !pool.length);
+    const c = lore ? (rnd(s) < 0.75 ? means.pop() : never.pop()) ?? never.pop() : pool.pop();
+    p.clue = c ?? { kind: "sign", door: 0, sign: g.doors[0].signs[0] };
+  });
+}
+function startStop(s, now) {
+  s.act = {};
+  s.vanguardPick = null;
+  s.tiePick = null;
+  s.offers = [];
+  s.claims = [];
+  for (const p of s.players) {
+    p.clue = null;
+    p.notes = [];
+  }
+  const mk = (id, loc, players) => ({
+    id,
+    loc,
+    players,
+    doors: makeDoors(s, rnd(s) < 0.45 ? 2 : 3),
+    votes: {},
+    winner: null,
+    tied: [],
+    vanguard: null,
+    swings: {},
+    zone: Math.floor(rnd(s) * (100 - CFG.monster.zoneWidth - 20)) + 10,
+    ev: []
+  });
+  const all = s.players.map((p) => p.id), mid = s.stop === 1 || s.stop === 2;
+  let a = [], b = [];
+  if (mid && s.paths) {
+    a = all.filter((i) => s.paths[i] === "A");
+    b = all.filter((i) => s.paths[i] === "B");
+    const n = (x) => x.filter((i) => P(s, i).alive).length;
+    if (n(a) < 2 || n(b) < 2) {
+      s.paths = null;
+    }
+  }
+  if (mid && s.paths) s.groups = [mk("A", "a" + s.stop, a), mk("B", "b" + s.stop, b)];
+  else s.groups = [mk("A", s.stop === 0 ? "s0" : s.stop === 3 ? "s3" : "a" + s.stop, all)];
+  s.groups.forEach((g) => dealClues(s, g));
+  enter(s, "clues", now);
+}
+function beginBoss(s, now) {
+  const n = living(s).length, kind = last(s) ? "dragon" : s.themes[s.floor] === "road" ? "gatekeeper" : "golem";
+  const extra = kind === "dragon" ? Math.floor(s.heartsLost / (CFG.boss.dragonHeartsPerHp * s.floors)) : 0;
+  const hp = Math.round(n * (kind === "dragon" ? CFG.boss.dragonHpPerPlayer : CFG.boss.hpPerPlayer)) + extra;
+  s.act = {};
+  s.boss = { kind, hp, max: hp, extra, round: 1, dmg: {}, choice: {}, lastGuard: [], ev: [], dead: false };
+  enter(s, "bossIntro", now);
+}
+function resolveAct(s) {
+  const shields = {};
+  for (const g of s.groups) {
+    const L = liveIn(s, g);
+    if (s.leader && L.some((p) => p.id === s.leader) && L.length > 1) {
+      g.vanguard = L.some((p) => p.id === s.vanguardPick && p.id !== s.leader) ? s.vanguardPick : pick(s, L.filter((p) => p.id !== s.leader)).id;
+      g.ev.push({ k: "vanguard", who: g.vanguard });
+    }
+    for (const o of s.offers) if (g.players.includes(o.from)) g.ev.push({ k: "offer", by: o.from });
+    const by = (c) => L.filter((p) => p.char === c && s.act[p.id]?.target);
+    for (const k of by("knight")) {
+      const to = s.act[k.id].target;
+      shields[to] = k.id;
+      g.ev.push({ k: "shield", by: k.id, to });
+    }
+    for (const h of by("healer")) {
+      const t = P(s, s.act[h.id].target);
+      if (h.uses < 1 || !t.alive || t.hearts >= CFG.hearts.max) continue;
+      h.uses--;
+      heal(t, 1);
+      if (t.id !== h.id) {
+        goal(h, CFG.healer.perHeart);
+        h.stats.healed++;
+      }
+      g.ev.push({ k: "heal", by: h.id, to: t.id });
+    }
+    for (const t of by("thief")) {
+      const v = P(s, s.act[t.id].target);
+      if (t.uses < 1 || !v.alive || !t.alive || v.gold < 1) continue;
+      t.uses--;
+      if (rnd(s) < (v.gold > t.gold ? CFG.thief.richer : CFG.thief.poorer)) {
+        const n = Math.min(CFG.thief.max, v.gold);
+        v.gold -= n;
+        t.gold += n;
+        t.stats.robbed += n;
+        goal(t, CFG.thief.perRob);
+        g.ev.push({ k: "rob", by: t.id, to: v.id, ok: true, n });
+      } else {
+        g.ev.push({ k: "rob", by: t.id, to: v.id, ok: false });
+        hurt(s, t.id, 1, g.ev, shields);
+      }
+    }
+  }
+  return shields;
+}
+function resolveRooms(s) {
+  const shields = {};
+  for (const g of s.groups) for (const e of g.ev) if (e.k === "shield") shields[e.to] = e.by;
+  const rooms = [];
+  for (const g of s.groups) {
+    const room = g.doors[g.winner].room, L = liveIn(s, g);
+    rooms.push(room);
+    g.ev.push({ k: "open" });
+    const before = g.ev.length;
+    const gold = (p, n2) => {
+      p.gold += n2;
+      g.ev.push({ k: "gold", who: p.id, n: n2 });
+    };
+    const van = L.find((p) => p.id === g.vanguard)?.id ?? null;
+    if (L.length) {
+      if (room === "treasure" || room === "trapped") L.forEach((p) => gold(p, CFG.gold.treasure + (p.id === van ? CFG.gold.vanguardBonus : 0)));
+      if (room === "trapped") hurt(s, van ?? pick(s, L).id, 1, g.ev, shields);
+      if (room === "trap") {
+        const first = van ?? pick(s, L).id, rest = L.filter((p) => p.id !== first);
+        hurt(s, first, 1, g.ev, shields);
+        if (rest.length) hurt(s, pick(s, rest).id, 1, g.ev, shields);
+      }
+      if (room === "monster") {
+        g.beaten = L.filter((p) => g.swings[p.id]).length >= Math.ceil(L.length * CFG.monster.needShare);
+        g.ev.push({ k: "monster", ok: g.beaten, n: L.filter((p) => g.swings[p.id]).length });
+        if (!g.beaten) L.forEach((p) => hurt(s, p.id, 1, g.ev, shields));
+      }
+      if (room === "shrine") {
+        const m = Math.min(...L.map((p) => p.hearts));
+        const t = pick(s, L.filter((p) => p.hearts === m));
+        if (heal(t, 1)) g.ev.push({ k: "heart", who: t.id });
+      }
+    }
+    const harmed = g.ev.slice(before).some((e) => e.k === "hit");
+    for (const p of L) {
+      if (p.char === "bard" && g.votes[p.id] === g.winner && !harmed) goal(p, CFG.bard.perRoom);
+      if (p.char === "scout" && s.act[p.id]?.guess === room) goal(p, CFG.scout.perGuess);
+    }
+  }
+  const all = s.groups.flatMap((g) => g.ev);
+  const n = all.length;
+  bets(s, all);
+  if (all.length > n) s.groups[0].ev.push(...all.slice(n));
+  s.hist.push({ floor: s.floor, stop: s.stop, rooms });
+}
+function resolveBoss(s) {
+  const b = s.boss, L = living(s);
+  b.ev = [];
+  for (const p of L) if (!b.choice[p.id] || b.choice[p.id] === "strong" && p.gold < CFG.gold.strongStrike) b.choice[p.id] = b.choice[p.id] ? "strike" : "guard";
+  if (b.kind === "golem") {
+    const p = pick(s, L);
+    b.choice[p.id] = pick(s, ["strike", "guard", "loot"]);
+    b.ev.push({ k: "scramble", who: p.id });
+  }
+  for (const p of L) {
+    const a = b.choice[p.id];
+    b.ev.push({ k: "did", who: p.id, act: a });
+    if (a === "strike" || a === "strong") {
+      const n = a === "strong" ? 2 : 1;
+      if (n === 2) p.gold -= CFG.gold.strongStrike;
+      b.hp -= n;
+      b.dmg[p.id] = (b.dmg[p.id] ?? 0) + n;
+      p.stats.dmg += n;
+    }
+    if (a === "loot") p.gold += CFG.gold.loot;
+  }
+  if (b.hp <= 0) {
+    b.hp = 0;
+    b.dead = true;
+    b.ev.push({ k: "dead" });
+  } else {
+    const n = Math.ceil(L.length * CFG.boss.hitShare);
+    let t = shuffle(s, L.map((p) => p.id));
+    if (b.kind === "dragon") {
+      const m = Math.max(...L.map((p) => p.gold));
+      if (m > 0) {
+        const r = pick(s, L.filter((p) => p.gold === m)).id;
+        t = [r, ...t.filter((i) => i !== r)];
+      }
+    }
+    const targets = t.slice(0, n);
+    const strike = (id, kind) => {
+      const a = b.choice[id];
+      b.ev.push({ k: kind, who: id, ok: a !== "guard" });
+      if (a !== "guard") hurt(s, id, a === "loot" ? 2 : 1, b.ev, {});
+    };
+    targets.forEach((i) => strike(i, "attack"));
+    if (b.kind === "gatekeeper" && b.round > 1) {
+      const c = L.filter((p) => p.alive && !b.lastGuard.includes(p.id));
+      if (c.length) strike(pick(s, c).id, "bandit");
+    }
+  }
+  bets(s, b.ev);
+  b.lastGuard = L.filter((p) => b.choice[p.id] === "guard").map((p) => p.id);
+}
+function bossOver(s) {
+  const b = s.boss;
+  if (last(s)) s.dragonDead = b.dead;
+  if (b.dead) {
+    const m = Math.max(0, ...Object.values(b.dmg));
+    for (const p of living(s)) award(p, CFG.boss.kill + (m && b.dmg[p.id] === m ? CFG.boss.topDamage : 0));
+  } else for (const p of living(s)) p.gold -= Math.floor(p.gold / 2);
+}
+function endFloor(s, now) {
+  for (const p of s.players) if (p.alive) {
+    if (last(s)) {
+      award(p, p.gold);
+      p.banked += p.gold;
+      p.gold = 0;
+    } else {
+      const c = s.bank[p.id] ?? { hearts: 0, bank: p.gold };
+      p.hearts += c.hearts;
+      p.gold -= c.hearts * CFG.hearts.price + c.bank;
+      p.banked += c.bank;
+      award(p, c.bank);
+    }
+    award(p, p.hearts);
+  }
+  if (last(s)) finale(s, now);
+  else enter(s, "scores", now);
+}
+function finale(s, now) {
+  s.dragonDead = !!s.dragonDead;
+  for (const p of s.players) {
+    if (p.loyalty === "hero" && s.dragonDead) p.hidden += CFG.hero.dragonDead * s.floors;
+    if (p.loyalty === "servant" && !s.dragonDead) p.hidden += CFG.servant.dragonAlive * s.floors;
+  }
+  enter(s, "finale", now);
+}
+var ranking = (s) => [...s.players].sort((a, b) => b.glory + b.hidden - a.glory - a.hidden || b.banked - a.banked);
+var spoilsPot = (s) => living(s).length * CFG.spoils.perPlayer;
+function afterReveal(s, now) {
+  if (!living(s).length) return wipe(s, now);
+  s.stop++;
+  if (s.stop >= CFG.stops) return enter(s, "camp", now);
+  if (s.stop === 1 && living(s).length >= 4) return enter(s, "split", now);
+  startStop(s, now);
+}
+function wipe(s, now) {
+  s.wiped = true;
+  s.bank = {};
+  if (last(s)) {
+    s.dragonDead = false;
+    finale(s, now);
+  } else {
+    s.before = {};
+    enter(s, "scores", now);
+  }
+}
+function advance(s, now) {
+  switch (s.phase) {
+    case "roles":
+      return startFloor(s, now);
+    case "intro":
+      return startStop(s, now);
+    case "split": {
+      if (!s.paths) s.paths = randomPaths(s);
+      return startStop(s, now);
+    }
+    case "clues":
+      return enter(s, "talk", now);
+    case "talk":
+      return enter(s, "vote", now);
+    case "vote": {
+      for (const o of s.offers) if (o.status === "open") o.status = "no";
+      let ask = false;
+      for (const g of s.groups) {
+        const c = g.doors.map((_, i) => Object.values(g.votes).filter((v) => v === i).length), m = Math.max(...c);
+        const top = c.flatMap((n, i) => n === m ? [i] : []);
+        if (top.length === 1) g.winner = top[0];
+        else {
+          g.tied = top;
+          if (liveIn(s, g).some((p) => p.id === s.leader)) ask = true;
+          else g.winner = pick(s, top);
+        }
+      }
+      return enter(s, ask ? "tie" : "act", now);
+    }
+    case "tie":
+      for (const g of s.groups) if (g.winner === null) g.winner = s.tiePick !== null && g.tied.includes(s.tiePick) ? s.tiePick : pick(s, g.tied);
+      return enter(s, "act", now);
+    case "act":
+      resolveAct(s);
+      if (s.groups.some((g) => g.doors[g.winner].room === "monster" && liveIn(s, g).length)) return enter(s, "monster", now);
+      resolveRooms(s);
+      return enter(s, "reveal", now);
+    case "monster":
+      resolveRooms(s);
+      return enter(s, "reveal", now);
+    case "reveal":
+      return afterReveal(s, now);
+    case "camp": {
+      const c = s.campPick ?? pick(s, ["hearts", "gold"]);
+      s.campDone = c;
+      living(s).forEach((p) => {
+        if (c === "hearts") heal(p, 1);
+        else p.gold += CFG.gold.campGold;
+      });
+      return beginBoss(s, now);
+    }
+    case "bossIntro":
+      return enter(s, "bossPick", now);
+    case "bossPick":
+      resolveBoss(s);
+      return enter(s, "bossReveal", now);
+    case "bossReveal": {
+      const b = s.boss;
+      if (!b.dead && living(s).length && b.round < CFG.boss.rounds) {
+        b.round++;
+        b.choice = {};
+        s.act = {};
+        return enter(s, "bossPick", now);
+      }
+      s.split = null;
+      s.bank = {};
+      bossOver(s);
+      if (!living(s).length) return wipe(s, now);
+      return b.dead ? enter(s, "spoils", now) : last(s) ? endFloor(s, now) : enter(s, "bank", now);
+    }
+    case "spoils": {
+      const sp = s.split ?? randomSpoils(s);
+      s.split = sp;
+      for (const [id, n] of Object.entries(sp)) P(s, id).gold += n;
+      return last(s) ? endFloor(s, now) : enter(s, "bank", now);
+    }
+    case "bank":
+      return endFloor(s, now);
+    case "scores":
+      s.before = Object.fromEntries(s.players.map((p) => [p.id, p.glory]));
+      s.floor++;
+      return startFloor(s, now);
+  }
+}
+function randomPaths(s) {
+  const l = shuffle(s, living(s)), r = {};
+  const k = Math.ceil(l.length / 2);
+  l.forEach((p, i) => r[p.id] = i < k ? "A" : "B");
+  return r;
+}
+function randomSpoils(s) {
+  const l = living(s), r = Object.fromEntries(l.map((p) => [p.id, 0]));
+  for (let i = 0; i < spoilsPot(s); i++) r[pick(s, l.filter((p) => r[p.id] < CFG.spoils.maxEach)).id]++;
+  return r;
+}
+function tick(s, now) {
+  if (s.phase === "lobby" || s.phase === "finale" || s.pausedLeft !== null || now < s.deadline) return false;
+  advance(s, now);
+  s.v++;
+  return true;
+}
+function play(s, who, i, now) {
+  const host = who === "host";
+  if (host) hostIntent(s, i, now);
+  else playerIntent(s, who, i);
+  settle(s, now);
+  s.v++;
+}
+function hostIntent(s, i, now) {
+  switch (i.t) {
+    case "start":
+      if (s.phase !== "lobby") no("phase");
+      if (s.players.length < CFG.players.min) no("needPlayers");
+      s.themes = themesFor(s.floors);
+      for (const p of shuffle(s, s.players)) if (!p.char) p.char = pick(s, CHARS.filter((c) => charFree(s, p.id, c)));
+      shuffle(s, s.players).slice(0, s.players.length >= CFG.players.twoServantsFrom ? 2 : 1).forEach((p) => p.loyalty = "servant");
+      s.players.forEach((p) => p.hearts = CFG.hearts.start);
+      return enter(s, "roles", now);
+    case "floors":
+      if (s.phase !== "lobby" || ![1, 2, 3].includes(i.n)) no("phase");
+      s.floors = i.n;
+      s.floorsSet = true;
+      return;
+    case "hostLang":
+      if (!["en", "pt", "es"].includes(i.lang)) no("bad");
+      s.hostLang = i.lang;
+      return;
+    case "addBot": {
+      const used = s.players.map((p) => p.name);
+      const id = "b" + s.seq++;
+      return addPlayer(s, id, pick(s, BOTS.filter((b) => !used.includes(b))), s.hostLang, true);
+    }
+    case "kick":
+      if (s.phase !== "lobby") no("phase");
+      s.players = s.players.filter((p) => p.id !== i.id);
+      defaultFloors(s);
+      return;
+    case "toBot": {
+      const p = P(s, i.id);
+      if (!p || s.phase === "lobby") no("bad");
+      p.away = !p.away;
+      if (p.away && s.phase !== "finale") botPhase(s, p.id);
+      return;
+    }
+    case "pause":
+      if (s.pausedLeft === null && s.deadline) s.pausedLeft = Math.max(0, s.deadline - now);
+      return;
+    case "resume":
+      if (s.pausedLeft !== null) {
+        s.deadline = now + s.pausedLeft;
+        s.start = Math.min(s.start, now);
+        s.pausedLeft = null;
+      }
+      return;
+    case "skip":
+      if (s.phase === "lobby" || s.phase === "finale") no("phase");
+      if (s.pausedLeft !== null) s.pausedLeft = null;
+      advance(s, now);
+      return;
+    case "again": {
+      if (s.phase !== "finale") no("phase");
+      const f = createGame(s.rng, s.hostLang);
+      const old = s.players, v = s.v, sp = s.speed, fl = s.floors, fs = s.floorsSet, seq = s.seq;
+      Object.assign(s, f, { v, speed: sp, floors: fl, floorsSet: fs, seq });
+      old.forEach((p) => {
+        addPlayer(s, p.id, p.name, p.lang, p.bot);
+        P(s, p.id).char = p.char;
+      });
+      return;
+    }
+    default:
+      no("host");
+  }
+}
+function playerIntent(s, id, i) {
+  const p = P(s, id);
+  if (!p) no("gone");
+  if (p.away) p.away = false;
+  const g = groupOf(s, id), need = (...ph) => {
+    if (!ph.includes(s.phase)) no("phase");
+    if (s.pausedLeft !== null) no("paused");
+  };
+  const alive = () => {
+    if (!p.alive) no("dead");
+  }, lead = () => {
+    alive();
+    if (s.leader !== id) no("leader");
+  };
+  const mate = (to, self = false) => {
+    const t = P(s, to);
+    if (!t || !t.alive || !g?.players.includes(to) || !self && to === id) no("target");
+    return t;
+  };
+  const door = (d) => {
+    if (!g || !Number.isInteger(d) || !g.doors[d]) no("door");
+  };
+  switch (i.t) {
+    case "char":
+      need("lobby");
+      if (!CHARS.includes(i.char) || !charFree(s, id, i.char)) no("taken");
+      p.char = i.char;
+      return;
+    case "lang":
+      if (!["en", "pt", "es"].includes(i.lang)) no("bad");
+      p.lang = i.lang;
+      return;
+    case "ready":
+      need("roles", "clues", "talk", "act", "scores");
+      if (!s.ready.includes(id)) s.ready.push(id);
+      return;
+    case "vote":
+      need("vote");
+      alive();
+      door(i.door);
+      g.votes[id] = i.door;
+      bardNotes(s, g);
+      return;
+    case "tie":
+      need("tie");
+      lead();
+      if (!g?.tied.includes(i.door)) no("door");
+      s.tiePick = i.door;
+      return;
+    case "vanguard":
+      need("act");
+      lead();
+      mate(i.to);
+      s.vanguardPick = i.to;
+      return;
+    case "target": {
+      need("act");
+      alive();
+      if (i.to === null) {
+        delete (s.act[id] ??= {}).target;
+        return;
+      }
+      const t = mate(i.to, p.char === "healer");
+      if (p.char === "healer") {
+        if (p.uses < 1) no("uses");
+        if (t.hearts >= CFG.hearts.max) no("target");
+      } else if (p.char === "thief") {
+        if (p.uses < 1) no("uses");
+        if (t.gold < 1) no("target");
+      } else if (p.char !== "knight") no("char");
+      (s.act[id] ??= {}).target = i.to;
+      return;
+    }
+    case "guess":
+      need("act");
+      alive();
+      if (p.char !== "scout" || !ROOMS.includes(i.room)) no("char");
+      (s.act[id] ??= {}).guess = i.room;
+      return;
+    case "bet":
+      need("act", "bossPick");
+      if (p.alive) no("alive");
+      if (!P(s, i.to)?.alive) no("target");
+      (s.act[id] ??= {}).bet = i.to;
+      return;
+    case "peek": {
+      need("talk");
+      alive();
+      door(i.door);
+      if (p.char !== "scout" || p.uses < 1) no("uses");
+      const r = g.doors[i.door].room;
+      p.uses--;
+      p.notes.push({ kind: "peek", door: i.door, word: r === "treasure" ? "gold" : r === "trapped" ? pick(s, ["gold", "danger"]) : r === "trap" || r === "monster" ? "danger" : "nothing" });
+      return;
+    }
+    case "bard":
+      need("vote");
+      alive();
+      mate(i.to);
+      if (p.char !== "bard" || p.uses < 1 || g.votes[id] !== void 0) no("uses");
+      (s.act[id] ??= {}).target = i.to;
+      bardNotes(s, g);
+      return;
+    case "offer": {
+      need("talk");
+      alive();
+      const t = mate(i.to);
+      door(i.door);
+      if (p.char !== "merchant") no("char");
+      if (s.offers.some((o2) => o2.from === id)) no("uses");
+      if (!Number.isInteger(i.amt) || i.amt < 1 || i.amt > Math.min(p.gold, CFG.merchant.maxOffer)) no("gold");
+      const o = { id: s.seq++, from: id, to: t.id, amt: i.amt, door: i.door, status: "open" };
+      s.offers.push(o);
+      if (isBot(t)) answer(s, o.id, botOffer(s, o));
+      return;
+    }
+    case "answer": {
+      need("talk", "vote");
+      alive();
+      const o = s.offers.find((o2) => o2.id === i.id);
+      if (!o || o.to !== id || o.status !== "open") no("bad");
+      answer(s, i.id, i.yes);
+      return;
+    }
+    case "say":
+      need("talk");
+      alive();
+      door(i.door);
+      if (!ALL_SIGNS.includes(i.sign)) no("bad");
+      if (s.claims.filter((c) => c.who === id).length >= 2) no("uses");
+      s.claims.push({ who: id, door: i.door, sign: i.sign });
+      return;
+    case "swing": {
+      need("monster");
+      alive();
+      if (!g || g.doors[g.winner].room !== "monster" || g.swings[id] !== void 0) no("uses");
+      g.swings[id] = typeof i.pos === "number" && i.pos >= g.zone && i.pos <= g.zone + CFG.monster.zoneWidth;
+      return;
+    }
+    case "camp":
+      need("camp");
+      lead();
+      if (i.pick !== "hearts" && i.pick !== "gold") no("bad");
+      s.campPick = i.pick;
+      return;
+    case "paths": {
+      need("split");
+      lead();
+      const l = living(s);
+      const r = {};
+      for (const q of l) {
+        const x = i.paths[q.id];
+        if (x !== "A" && x !== "B") no("bad");
+        r[q.id] = x;
+      }
+      const a = Object.values(r).filter((x) => x === "A").length;
+      if (a < 2 || l.length - a < 2) no("twoEach");
+      s.paths = r;
+      return;
+    }
+    case "boss":
+      need("bossPick");
+      alive();
+      if (!["strike", "strong", "guard", "loot"].includes(i.act)) no("bad");
+      if (i.act === "strong" && p.gold < CFG.gold.strongStrike) no("gold");
+      s.boss.choice[id] = i.act;
+      return;
+    case "spoils": {
+      need("spoils");
+      lead();
+      let sum = 0;
+      const r = {};
+      for (const q of living(s)) {
+        const n = i.split[q.id] ?? 0;
+        if (!Number.isInteger(n) || n < 0 || n > CFG.spoils.maxEach) no("bad");
+        r[q.id] = n;
+        sum += n;
+      }
+      if (sum !== spoilsPot(s)) no("bad");
+      s.split = r;
+      return;
+    }
+    case "bank": {
+      need("bank");
+      alive();
+      const { hearts: h, bank: b } = i;
+      if (![h, b].every((n) => Number.isInteger(n) && n >= 0) || p.hearts + h > CFG.hearts.max || h * CFG.hearts.price + b > p.gold) no("gold");
+      s.bank[id] = { hearts: h, bank: b };
+      return;
+    }
+    default:
+      no("host");
+  }
+}
+function answer(s, id, yes) {
+  const o = s.offers.find((o2) => o2.id === id), m = P(s, o.from), t = P(s, o.to);
+  if (yes && m.gold >= o.amt) {
+    m.gold -= o.amt;
+    t.gold += o.amt;
+    o.status = "yes";
+    goal(m, CFG.merchant.perDeal);
+  } else o.status = "no";
+}
+function bardNotes(s, g) {
+  for (const p of liveIn(s, g)) {
+    const to = s.act[p.id]?.target;
+    if (p.char === "bard" && s.phase === "vote" && to && p.uses > 0 && g.votes[to] !== void 0) {
+      p.uses--;
+      p.notes.push({ kind: "vote", who: to, door: g.votes[to] });
+      g.ev.push({ k: "bard", by: p.id });
+      delete s.act[p.id].target;
+    }
+  }
+}
+
+// src/engine/view.ts
+function viewFor(s, viewer, now) {
+  const wait = waiting(s), fin = s.phase === "finale", scores = s.phase === "scores" || fin, me = viewer === "host" ? void 0 : P(s, viewer);
+  const grp = (g) => {
+    const shown = s.phase === "reveal", monster = s.phase === "monster" && g.winner !== null && g.doors[g.winner].room === "monster";
+    return {
+      id: g.id,
+      loc: g.loc,
+      players: g.players,
+      doors: g.doors.length,
+      winner: g.winner,
+      tied: s.phase === "tie" ? g.tied : [],
+      vanguard: g.vanguard ?? (s.phase === "act" && s.vanguardPick && g.players.includes(s.vanguardPick) ? s.vanguardPick : null),
+      votes: shown ? g.votes : null,
+      room: shown ? g.doors[g.winner].room : monster ? "monster" : null,
+      swings: Object.values(g.swings).filter(Boolean).length,
+      swung: Object.keys(g.swings).length,
+      ev: shown ? g.ev : s.phase === "monster" ? g.ev.filter((e) => e.k !== "bard") : [],
+      beaten: shown ? g.beaten : void 0
+    };
+  };
+  const mg = me && groupOf(s, me.id), doorsUp = ["clues", "talk", "vote", "tie", "act"].includes(s.phase);
+  return {
+    v: s.v,
+    now,
+    phase: s.phase,
+    start: s.start,
+    deadline: s.deadline,
+    paused: s.pausedLeft,
+    lang: me ? me.lang : s.hostLang,
+    floors: s.floors,
+    floor: s.floor,
+    stop: s.stop,
+    themes: s.themes,
+    leader: s.leader,
+    players: s.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      char: p.char,
+      bot: p.bot,
+      away: p.away,
+      hearts: p.hearts,
+      gold: p.gold,
+      alive: p.alive,
+      done: isBot(p) || !wait.includes(p.id),
+      ...scores ? { glory: p.glory, gain: p.glory - (s.before[p.id] ?? 0) } : {},
+      ...fin ? { hidden: p.hidden, loyalty: p.loyalty, stats: p.stats, banked: p.banked } : {}
+    })),
+    groups: s.groups.map(grp),
+    split: s.groups.length > 1,
+    claims: s.claims,
+    hist: s.hist,
+    heartsLost: s.heartsLost,
+    boss: s.boss && { kind: s.boss.kind, hp: s.boss.hp, max: s.boss.max, extra: s.boss.extra, round: s.boss.round, dead: s.boss.dead, ev: s.phase === "bossReveal" ? s.boss.ev : [], choice: s.phase === "bossReveal" ? s.boss.choice : null, reward: s.boss.dead },
+    camp: s.campDone,
+    pot: s.phase === "spoils" ? spoilsPot(s) : 0,
+    spoils: s.phase === "bank" || s.phase === "scores" ? s.split : null,
+    dragonDead: fin ? s.dragonDead : null,
+    wiped: s.wiped,
+    order: fin ? ranking(s).map((p) => p.id) : null,
+    hasBots: s.players.some(isBot),
+    me: me ? {
+      id: me.id,
+      loyalty: s.phase === "lobby" ? null : me.loyalty,
+      partners: me.loyalty === "servant" && s.phase !== "lobby" ? s.players.filter((p) => p.loyalty === "servant" && p.id !== me.id).map((p) => p.id) : [],
+      glory: me.glory,
+      hidden: me.hidden,
+      uses: me.uses,
+      goal: me.goal,
+      freeHit: me.freeHit,
+      clue: doorsUp ? me.clue : null,
+      sight: me.loyalty === "servant" && doorsUp ? s.groups.map((g) => ({ group: g.id, doors: g.doors.map((d) => d.room) })) : null,
+      notes: doorsUp ? me.notes : [],
+      offers: s.offers.filter((o) => o.from === me.id || o.to === me.id),
+      vote: mg?.votes[me.id] ?? null,
+      target: s.act[me.id]?.target ?? null,
+      guess: s.act[me.id]?.guess ?? null,
+      bet: s.act[me.id]?.bet ?? null,
+      vanguard: s.leader === me.id ? s.vanguardPick : null,
+      swung: mg?.swings[me.id] ?? null,
+      zone: s.phase === "monster" && mg ? mg.zone : null,
+      boss: s.boss?.choice[me.id] ?? null,
+      bank: s.bank[me.id] ?? null,
+      ready: s.ready.includes(me.id),
+      said: s.claims.filter((c) => c.who === me.id).length,
+      lang: me.lang
+    } : null
+  };
+}
+
+// server/handler.ts
+var LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
+var lang = (l) => l === "pt" || l === "es" ? l : "en";
+var rand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+async function handle(db, q, clock = Date.now) {
+  if (q.op === "create") {
+    for (let i = 0; i < 8; i++) {
+      const code2 = Array.from({ length: 4 }, () => LETTERS[rand(LETTERS.length)]).join(""), token = crypto.randomUUID();
+      const s = createGame(crypto.getRandomValues(new Int32Array(1))[0], lang(q.lang));
+      if (await db.insert({ code: code2, v: s.v, state: s, tokens: { [token]: "host" } })) return { code: code2, token, view: viewFor(s, "host", clock()) };
+    }
+    return { error: "net" };
+  }
+  const code = String(q.code ?? "").toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return { error: "noRoom" };
+  for (let tries = 0; tries < 12; tries++) {
+    const row = await db.get(code);
+    if (!row) return { error: "noRoom" };
+    const s = row.state, old = row.v, now = clock();
+    let who = Object.hasOwn(row.tokens, String(q.token)) ? row.tokens[String(q.token)] : null, token = q.token, changed = tick(s, now), error = null;
+    if (q.op === "join") {
+      if (!who) {
+        const before = structuredClone(s);
+        try {
+          const id = "p" + s.seq++;
+          addPlayer(s, id, String(q.name ?? ""), lang(q.lang));
+          token = crypto.randomUUID();
+          row.tokens[token] = id;
+          who = id;
+          changed = true;
+        } catch (e) {
+          if (!(e instanceof Rule)) throw e;
+          row.state = before;
+          return { error: e.message };
+        }
+      }
+    } else {
+      if (!who || who !== "host" && !s.players.some((p) => p.id === who)) return { error: "gone" };
+      if (q.op === "do") {
+        const before = structuredClone(s);
+        try {
+          if (!q.intent || typeof q.intent !== "object") throw new Rule("bad");
+          play(s, who, q.intent, now);
+          changed = true;
+        } catch (e) {
+          if (!(e instanceof Rule) && !(e instanceof TypeError)) throw e;
+          error = e instanceof Rule ? e.message : "bad";
+          Object.assign(s, before);
+        }
+      }
+    }
+    if (changed) {
+      s.v = old + 1;
+      row.v = s.v;
+      if (!await db.swap(row, old)) {
+        await new Promise((r) => setTimeout(r, 15 + rand(60)));
+        continue;
+      }
+      await db.ping(code, s.v);
+    }
+    return { ...q.op === "join" ? { token } : {}, ...error ? { error } : {}, view: viewFor(s, who, clock()) };
+  }
+  return { error: "net" };
+}
+
+// server/index.ts
+var URL_ = Deno.env.get("SUPABASE_URL");
+var KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+var H = { apikey: KEY, authorization: `Bearer ${KEY}`, "content-type": "application/json" };
+var T = `${URL_}/rest/v1/games`;
+var store = {
+  async get(code) {
+    const r = await fetch(`${T}?code=eq.${code}&select=code,v,state,tokens`, { headers: H });
+    if (!r.ok) throw new Error(await r.text());
+    return (await r.json())[0] ?? null;
+  },
+  async insert(row) {
+    await fetch(`${T}?updated_at=lt.${new Date(Date.now() - 864e5).toISOString()}`, { method: "DELETE", headers: H });
+    const r = await fetch(T, { method: "POST", headers: H, body: JSON.stringify(row) });
+    if (r.status !== 409 && !r.ok) throw new Error(await r.text());
+    return r.ok;
+  },
+  async swap(row, old) {
+    const r = await fetch(`${T}?code=eq.${row.code}&v=eq.${old}&select=v`, { method: "PATCH", headers: { ...H, prefer: "return=representation" }, body: JSON.stringify({ v: row.v, state: row.state, tokens: row.tokens, updated_at: (/* @__PURE__ */ new Date()).toISOString() }) });
+    if (!r.ok) throw new Error(await r.text());
+    return (await r.json()).length === 1;
+  },
+  // Only a version number is broadcast. Each device then asks for its own view.
+  async ping(code, v) {
+    await fetch(`${URL_}/realtime/v1/api/broadcast`, { method: "POST", headers: H, body: JSON.stringify({ messages: [{ topic: `room:${code}`, event: "v", payload: { v }, private: false }] }) }).catch(() => {
+    });
+  }
+};
+var C = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,apikey,authorization", "access-control-allow-methods": "POST,OPTIONS", "content-type": "application/json", "cache-control": "no-store" };
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: C });
+  try {
+    const t = await req.text();
+    if (t.length > 4e3) return new Response('{"error":"bad"}', { status: 413, headers: C });
+    return new Response(JSON.stringify(await handle(store, JSON.parse(t))), { headers: C });
+  } catch (e) {
+    console.error(e);
+    return new Response('{"error":"net"}', { status: 500, headers: C });
+  }
+});
