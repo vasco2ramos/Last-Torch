@@ -103,31 +103,32 @@ const RC: Record<string, string> = { treasure: '#ffd25a', trapped: '#ff9a3c', tr
 export const ROOM_COLOR = RC;
 export const claimsAt = (v: View, s: number) => v.claims.filter((_, i) => s > 1 + i * 2.6);
 
-function groupScene(c: Ctx, g: PubGroup, x0: number, w: number) {
-  const { p, v, t, s, tx, L, lab } = c, th = v.themes[v.floor], full = w === W, reveal = v.phase === 'reveal', tl: Step[] = reveal ? timeline(g.ev, 11.6) : [];
+function groupScene(c: Ctx, g: PubGroup) {
+  const x0 = 0, w = W;
+  const { p, v, t, s, tx, L, lab } = c, th = v.themes[v.floor], reveal = v.phase === 'reveal', tl: Step[] = reveal ? timeline(g.ev, 11.6) : [];
   const op = tl.find(x => x.ev.k === 'open'), fight = v.phase === 'monster' && g.room === 'monster'; const into = op ? s - op.at : fight ? 9 : -1, inn = into > op!?.len * 0.5 || fight || (reveal && g.room === 'monster');
   p.clip(x0, x0 + w); const fx: Ev[] = [], cur = tl.filter(x => s >= x.at && s < x.at + x.len); cur.forEach(x => fx.push(x.ev)); const at = (k: string) => cur.find(x => x.ev.k === k);
   const B = inn ? inside(th) : outside(th); for (let y = 0; y < H; y++) for (let x = x0; x < x0 + w; x++) p.d[y * W + x] = B.d[y * W + ((x + (x0 ? 40 : 0)) % W)];
   const hurt: Record<string, number> = {}; cur.forEach(x => { if (x.ev.k === 'hit') hurt[x.ev.who!] = s - x.at; });
   if (!inn) {
-    const dx = doorX(g.doors, x0 + (full ? 24 : 2), w - (full ? 48 : 4)), opening = op && s >= op.at ? Math.min(1, (s - op.at) / (op.len * 0.4)) : 0;
+    const dx = doorX(g.doors, x0 + (24), w - (48)), opening = op && s >= op.at ? Math.min(1, (s - op.at) / (op.len * 0.4)) : 0;
     dx.forEach((x, i) => {
-      const win = g.winner === i; door(p, x, th, win ? opening : 0, false, t); if (full || g.doors === 2) { sconce(p, x - 26, 92, t, i); } L.push({ x: x - (full ? 26 : 0), y: 88, r: full ? 50 : 40, c: [26, 10, -4] });
+      const win = g.winner === i; door(p, x, th, win ? opening : 0, false, t); sconce(p, x - 26, 92, t, i); L.push({ x: x - (26), y: 88, r: 50, c: [26, 10, -4] });
       const on = win && ['act', 'reveal', 'monster'].includes(v.phase) || g.tied.includes(i); if (on) L.push({ x, y: 100, r: 46, c: [70, 44, 6] });
-      const mk = g.marks?.[i]; if (mk && opening < 0.3) { p.disc(x, 97, 11, 11, K); p.blit(markSprite(mk, on ? '#ffd25a' : '#c9b6d6', '#5a3448'), x - 7, 90); L.push({ x, y: 97, r: 22, c: [60, 40, 10] }); } else tx.push({ s: String(i + 1), x, y: 97, size: 12, c: on ? '#ffd25a' : '#fff1d6', align: 'center' }); tx.push({ s: lab.door(th, g.loc, i), x, y: 74 - (full ? 3 : (i % 2) * 9), size: full ? 7 : 5.6, c: on ? '#ffd25a' : '#fff1d6', align: 'center', box: '#140d20cc' });
+      const mk = g.marks?.[i]; if (mk && opening < 0.3) { p.disc(x, 97, 11, 11, K); p.blit(markSprite(mk, on ? '#ffd25a' : '#c9b6d6', '#5a3448'), x - 7, 90); L.push({ x, y: 97, r: 22, c: [60, 40, 10] }); } else tx.push({ s: String(i + 1), x, y: 97, size: 12, c: on ? '#ffd25a' : '#fff1d6', align: 'center' }); tx.push({ s: lab.door(th, g.loc, i), x, y: 74 - 3, size: 7, c: on ? '#ffd25a' : '#fff1d6', align: 'center', box: '#140d20cc' });
       if (on && Math.floor(t * 4) % 2) for (const q of [-1, 1]) p.poly([x + q * 5, 46, x, 52, x + q, 46], hex('#ffd25a'));
-      if (reveal && g.votes) { const vs = v.players.filter(q => g.votes![q.id] === i); vs.forEach((q, k) => { if (s > 0.2 + k * 0.15) tx.push({ s: q.name, x, y: (full ? 63 : 58) - k * 7.4, size: 5.6, c: '#ffe2a0', align: 'center', box: '#140d20bb' }); }); }
+      if (reveal && g.votes) { const vs = v.players.filter(q => g.votes![q.id] === i); vs.forEach((q, k) => { if (s > 0.2 + k * 0.15) tx.push({ s: q.name, x, y: (63) - k * 7.4, size: 5.6, c: '#ffe2a0', align: 'center', box: '#140d20bb' }); }); }
     });
-    L.push({ x: x0 + w / 2, y: 140, r: full ? 130 : 90 }); const pos = row(g.players, x0 + (full ? 40 : 8), w - (full ? 80 : 16), GROUND + 22), van = g.vanguard; const enter = v.phase === 'clues' ? Math.max(0, 1 - (s - 4) / 1.6) : 0;
+    L.push({ x: x0 + w / 2, y: 140, r: 130 }); const pos = row(g.players, x0 + (40), w - (80), GROUND + 22), van = g.vanguard; const enter = v.phase === 'clues' ? Math.max(0, 1 - (s - 4) / 1.6) : 0;
     for (const id in pos) { if (enter > 0) { pos[id].x -= enter * 120; pos[id].pose = 'walk'; } if (id === van) pos[id].y -= 7; }
     if (opening && g.winner !== null) for (const id in pos) { const k = Math.min(1, into / (op!.len * 0.5)); pos[id].x += (dx[g.winner] - pos[id].x) * k; pos[id].y += (GROUND + 2 - pos[id].y) * k; pos[id].pose = 'walk'; }
     party(c, pos, { hurt }); effects(c, cur, pos);
     if (van && pos[van] && !opening) { p.poly([pos[van].x - 4, pos[van].y - 40, pos[van].x + 5, pos[van].y - 40, pos[van].x, pos[van].y - 34], hex('#ff8a3c')); }
   } else if (g.room) {
-    const pos = row(g.players, x0 + 4, w * (full ? 0.5 : 0.62), GROUND + 12), X = x0 + w * (full ? 0.74 : 0.8), cont = reveal && g.room === 'monster', k = fight ? Math.min(1, s / 0.8) : cont ? 1 : Math.min(1, (into - (op?.len ?? 0) * 0.5) / 0.9);
+    const pos = row(g.players, x0 + 4, w * (0.5), GROUND + 12), X = x0 + w * (0.74), cont = reveal && g.room === 'monster', k = fight ? Math.min(1, s / 0.8) : cont ? 1 : Math.min(1, (into - (op?.len ?? 0) * 0.5) / 0.9);
     for (const id in pos) { pos[id].x -= (1 - k) * 60; if (k < 1) pos[id].pose = 'walk'; }
     const r = g.room, mo = at('monster') ?? tl.find(x => x.ev.k === 'monster'), hitNow = at('hit'); 
-    L.push({ x: x0 + 20, y: 90, r: 60, c: [20, 8, 0] }, { x: x0 + w * 0.3, y: 132, r: full ? 110 : 70 }); sconce(p, x0 + 14, 74, t, 1);
+    L.push({ x: x0 + 20, y: 90, r: 60, c: [20, 8, 0] }, { x: x0 + w * 0.3, y: 132, r: 110 }); sconce(p, x0 + 14, 74, t, 1);
     if (r === 'treasure' || r === 'trapped') {
       const o = into > (op?.len ?? 0) * 0.85; for (let i = 0; i < 26; i++) p.blit(coinSprite, X - 26 + noise(i) * 48, GROUND + 6 - noise(i + 50) * 7 * (1 - Math.abs(noise(i) - 0.5))); const ch = chestSprite(o); p.blit(ch, X - 18, GROUND - 14, { scale: 2 }); L.push({ x: X, y: 110, r: 70 + Math.sin(t * 4) * 4, c: [90, 60, 0] });
       if (o) for (let i = 0; i < 14; i++) { const q = (t * 0.7 + noise(i)) % 1; p.set(X - 16 + noise(i + 7) * 34, 112 - q * 36, hex(i % 2 ? '#ffd25a' : '#fff6d0')); }
@@ -183,16 +184,19 @@ const mountain = bg.bind(null, 'mountain', (p: Px) => {
   for (let i = 0; i < 16; i++) { const x = noise(i + 31) * W, y = 160 + noise(i) * 14; p.poly([x - 6, y + 12, x, y - 10, x + 6, y + 12], hex('#1a0f2c')); }
 });
 export function drawMap(c: Ctx, from: number, to: number, k: number, zoom = false) {
-  const { p, v, t, L, tx } = c; void zoom; p.copy(mountain()); const nodes = mapNodes(v.floors); const dot = (a: number, b: number, q: { x: number; y: number }, z: { x: number; y: number }) => { const n = Math.hypot(z.x - q.x, z.y - q.y) / 5; for (let i = 1; i < n; i++) p.rect(q.x + ((z.x - q.x) * i) / n, q.y + ((z.y - q.y) * i) / n, 2, 1, hex(b < a ? '#ffd25a' : '#c9a184')); };
+  const { p, v, t, L, tx, lab } = c; void zoom; p.copy(mountain()); const nodes = mapNodes(v.floors); const dot = (a: number, b: number, q: { x: number; y: number }, z: { x: number; y: number }) => { const n = Math.hypot(z.x - q.x, z.y - q.y) / 5; for (let i = 1; i < n; i++) p.rect(q.x + ((z.x - q.x) * i) / n, q.y + ((z.y - q.y) * i) / n, 2, 1, hex(b < a ? '#ffd25a' : '#c9a184')); };
   nodes.forEach((n, i) => { const m = nodes[i + 1]; if (m) { dot(to, i, n, m); if (n.b || m.b) dot(to, i, n.b ?? n, m.b ?? m); } });
   nodes.forEach((n, i) => {
     const done = i < to, pts = n.b ? [n, n.b] : [n]; const h = v.hist.find(q => q.floor === n.floor && q.stop === n.stop);
-    pts.forEach((q, j) => { if (n.stop === 4) { p.rect(q.x - 5, q.y - 5, 11, 10, K); p.rect(q.x - 4, q.y - 4, 9, 8, hex(done ? '#5d6684' : '#e8443f')); p.rect(q.x - 2, q.y - 2, 2, 2, K); p.rect(q.x + 1, q.y - 2, 2, 2, K); p.rect(q.x - 1, q.y + 2, 3, 1, K); } else { p.disc(q.x, q.y, 4, 3, K); p.disc(q.x, q.y, 3, 2, hex(done && h ? RC[h.rooms[Math.min(j, h.rooms.length - 1)]] : '#8f6a7a')); } });
+    pts.forEach((q, j) => { const took = !n.b || (h?.route === 'B' ? 1 : 0) === j; if (n.stop === 4) { p.rect(q.x - 5, q.y - 5, 11, 10, K); p.rect(q.x - 4, q.y - 4, 9, 8, hex(done ? '#5d6684' : '#e8443f')); p.rect(q.x - 2, q.y - 2, 2, 2, K); p.rect(q.x + 1, q.y - 2, 2, 2, K); p.rect(q.x - 1, q.y + 2, 3, 1, K); } else { p.disc(q.x, q.y, 4, 3, K); p.disc(q.x, q.y, 3, 2, hex(done && h && took ? RC[h.rooms[0]] : '#8f6a7a')); } });
   });
-  const a = nodes[Math.max(0, from)], b = nodes[Math.min(nodes.length - 1, to)], e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k), x = from < 0 ? b.x - 40 * (1 - e) : a.x + (b.x - a.x) * e, y = from < 0 ? b.y + 8 * (1 - e) : a.y + (b.y - a.y) * e;
+  // Walk the branch the party voted for.
+  const spot = (i: number) => { const n = nodes[Math.max(0, Math.min(nodes.length - 1, i))], r = v.hist.find(q => q.floor === n.floor && q.stop === n.stop)?.route ?? (n.stop === 1 ? v.fork?.route : v.hist.find(q => q.floor === n.floor && q.stop === 1)?.route); return n.b && r === 'B' ? n.b : n; };
+  if (v.phase === 'fork') { const n = nodes[to + 1]; [n, n.b!].forEach((q, j) => { const calm = (v.fork!.calm === 'A' ? 0 : 1) === j; L.push({ x: q.x, y: q.y, r: 22, c: calm ? [0, 60, 70] : [110, 60, 0] }); tx.push({ s: lab.path(j ? 'B' : 'A'), x: q.x + (j ? 9 : -3), y: q.y + (j ? 9 : -7), size: 7, c: calm ? '#8fdcf2' : '#ffd25a', align: j ? 'left' : 'center', box: '#140d20cc' }); }); }
+  const a = spot(from), b = spot(to), e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k), x = from < 0 ? b.x - 40 * (1 - e) : a.x + (b.x - a.x) * e, y = from < 0 ? b.y + 8 * (1 - e) : a.y + (b.y - a.y) * e;
   const lead = v.players.find(q => q.id === v.leader) ?? v.players[0]; const crew = v.players.filter(q => q.alive && q !== lead).slice(0, 3); crew.forEach((q, i) => p.blit(hero(q.char!, Math.floor(t * 7) + i, k < 1 ? 'walk' : 'idle'), x - 24 - i * 9, y - 21)); if (lead) p.blit(hero(lead.char!, Math.floor(t * 7), k < 1 ? 'walk' : 'idle'), x - 11, y - 22); flame(p, x + 9, y - 14, t, 0.7);
   L.push({ x, y: y - 8, r: 80, c: [60, 26, 0] }, { x: 196, y: 26, r: 56 + flick(t) * 4, c: [80, 20, 0] }, { x: 160, y: 100, r: 190 }); 
-  const wy = 12 + Math.sin(t * 1.3) * 3, wx = 232 + Math.sin(t * 0.6) * 22, fl = Math.sin(t * 5) * 5; p.poly([wx, wy, wx - 14, wy - 5 + fl, wx - 4, wy + 3], hex('#731d42')); p.poly([wx, wy, wx + 14, wy - 5 + fl, wx + 4, wy + 3], hex('#731d42')); p.rect(wx - 7, wy, 14, 3, hex('#b02a45')); void tx;
+  const wy = 12 + Math.sin(t * 1.3) * 3, wx = 232 + Math.sin(t * 0.6) * 22, fl = Math.sin(t * 5) * 5; p.poly([wx, wy, wx - 14, wy - 5 + fl, wx - 4, wy + 3], hex('#731d42')); p.poly([wx, wy, wx + 14, wy - 5 + fl, wx + 4, wy + 3], hex('#731d42')); p.rect(wx - 7, wy, 14, 3, hex('#b02a45'));
 }
 function campScene(c: Ctx, seated = true) {
   const { p, v, t, L } = c; p.copy(bg('camp', q => { q.copy(mountain()); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (y > 118 + Math.sin(x * 0.03) * 3) { const f = Math.min(2.9, (y - 118) / 20), k = Math.floor(f); q.set(x, y, ramp('#54406a', '#3b2b52', '#291c3e', '#1a112a')[k + (f - k > bayer(x, y) ? 1 : 0)]); } q.poly([26, 134, 56, 92, 88, 134], 0, ramp('#d9b88c', '#a87a5c', '#6b4a4c')); q.poly([50, 134, 56, 104, 64, 134], K); for (let i = 0; i < 3; i++) { const x = 262 + i * 18; q.rect(x, 96, 4, 36, hex('#3a2440')); q.poly([x - 16, 112, x + 2, 66, x + 20, 112], 0, ramp('#3c5a52', '#274140', '#1a2c30')); } }));
@@ -234,12 +238,11 @@ export function drawTV(p: Px, v: View, now: number, clock: number, lab: Labels):
   const th = v.themes[v.floor], idx = v.floor * 5 + v.stop, mapT = 4; let night: [number, number, number] = [26, 14, 52], amb = 0.3; const total = (v.deadline - v.start) / 1000 || 1, lf = Math.max(0, Math.min(1, left(v, now) / total));
   if (v.phase === 'lobby' || v.phase === 'roles') { campScene(c); amb = 0.35; }
   else if (v.phase === 'intro') { drawMap(c, idx - 1, idx, Math.min(1, s / 5)); amb = 0.45; }
-  else if (v.phase === 'split') { drawMap(c, idx - 1, idx - 1, 1); amb = 0.45; }
+  else if (v.phase === 'fork') { drawMap(c, idx - 1, idx - 1, 1); amb = 0.45; }
   else if (v.phase === 'clues' && s < mapT && v.stop > 0) { drawMap(c, idx - 1, idx, Math.min(1, s / 3)); amb = 0.45; }
   else if (['clues', 'talk', 'vote', 'tie', 'act', 'monster', 'reveal'].includes(v.phase)) {
     if (v.phase === 'clues' && v.stop === 0) c.s = s + 4; night = T[th].night; amb = ['talk', 'vote', 'act'].includes(v.phase) ? 0.26 + lf * 0.18 : 0.42;
-    if (v.groups.length === 1) groupScene(c, v.groups[0], 0, W);
-    else { v.groups.forEach((g, i) => groupScene(c, g, i * 160, 160)); const G = T[th].wall; for (let y = 0; y < H; y++) { const j = Math.round(Math.sin(y * 0.4) * 1.5 + noise(y >> 2) * 2); p.rect(156 + j, y, 8, 1, G[2]); p.rect(156 + j, y, 2, 1, G[0]); p.set(155 + j, y, K); p.set(164 + j, y, K); } v.groups.forEach((g, i) => c.tx.push({ s: lab.path(g.id), x: i * 160 + 80, y: 26, size: 9, c: '#ffd25a', align: 'center', box: '#140d20cc' })); }
+    groupScene(c, v.groups[0]);
   } else if (v.phase === 'bossIntro' || v.phase === 'bossPick' || v.phase === 'bossReveal') { bossScene(c); night = T[th].night; amb = 0.36; }
   else if (v.phase === 'finale') { finaleScene(c); amb = 0.7; }
   else { campScene(c, true); if (v.phase === 'spoils') { for (let i = 0; i < 70; i++) { const a = noise(i), y = 158 - noise(i + 30) * 16 * (1 - Math.abs(a - 0.5) * 2); p.blit(coinSprite, 132 + a * 52, y); } L.push({ x: 160, y: 150, r: 60, c: [80, 60, 0] }); } amb = 0.35; }

@@ -20,7 +20,16 @@ describe('rules', () => {
     } });
     expect(solved / doors).toBeGreaterThan(0.75);
   });
-  it('keeps at least two players on each path', () => { for (let i = 0; i < 80; i++) runGame(i, 5, 3, s => { if (s.phase === 'clues' && s.groups.length === 2) s.groups.forEach(g => expect(g.players.filter(id => s.players.find(p => p.id === id)!.alive).length).toBeGreaterThanOrEqual(2)); }); });
+  it('never separates the party', () => { for (let i = 0; i < 80; i++) runGame(i, 4 + (i % 5), 3, s => { if (s.phase === 'clues') { expect(s.groups.length).toBe(1); expect(s.groups[0].players.length).toBe(s.players.length); } }); });
+  it('takes the path with most votes, and the leader breaks a tie', () => {
+    const go = (votes: ('A' | 'B')[]) => { const s = createGame(3); votes.forEach((_, i) => addPlayer(s, 'p' + i, 'P' + i, 'en')); play(s, 'host', { t: 'start' }, 0); while (s.phase !== 'fork') play(s, 'host', { t: 'skip' }, 0); const alive = s.players.filter(p => p.alive); alive.forEach((p, i) => play(s, p.id, { t: 'path', to: votes[i] }, 0)); const lead = s.pathVotes[s.leader!]; play(s, 'host', { t: 'skip' }, 0); return { route: s.route, lead, loc: s.groups[0].loc }; };
+    expect(go(['A', 'B', 'B', 'B', 'A'])).toMatchObject({ route: 'B', loc: 'b1' }); expect(go(['A', 'A', 'A', 'B', 'B'])).toMatchObject({ route: 'A', loc: 'a1' }); const t = go(['A', 'B', 'A', 'B']); expect(t.route).toBe(t.lead);
+  });
+  it('makes the quieter path safer and poorer', () => {
+    const n = { calm: 0, rich: 0 }, bad = { calm: 0, rich: 0 }, gold = { calm: 0, rich: 0 };
+    for (let i = 0; i < 300; i++) runGame(i, 5, 2, s => { if (s.phase === 'clues' && (s.stop === 1 || s.stop === 2)) { const m = s.route === s.calm ? 'calm' : 'rich'; for (const d of s.groups[0].doors) { n[m]++; if (['trap', 'monster', 'trapped'].includes(d.room)) bad[m]++; if (['treasure', 'trapped'].includes(d.room)) gold[m]++; } } });
+    expect(bad.calm / n.calm).toBeLessThan(bad.rich / n.rich - 0.15); expect(gold.calm / n.calm).toBeLessThan(gold.rich / n.rich - 0.15);
+  });
   it('has 1 servant up to 6 players and 2 from 7', () => { for (const [n, k] of [[4, 1], [6, 1], [7, 2], [8, 2]]) expect(runGame(1, n).s.players.filter(p => p.loyalty === 'servant').length).toBe(k); });
   it('only allows repeated characters once all six are taken', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'char', char: 'thief' }, 0); expect(() => play(s, 'b', { t: 'char', char: 'thief' }, 0)).toThrow('taken'); });
 });
@@ -65,7 +74,7 @@ describe('server', () => {
     expect(await handle(db, { op: 'join', code: h.code, name: 'ana' })).toEqual({ error: 'nameTaken' }); expect(await handle(db, { op: 'sync', code: h.code, token: 'nope' })).toEqual({ error: 'gone' }); expect(await handle(db, { op: 'sync', code: h.code, token: 'constructor' })).toEqual({ error: 'gone' }); expect(await handle(db, { op: 'sync', code: 'ZZZZ', token: h.token })).toEqual({ error: 'noRoom' });
     expect(((await handle(db, { op: 'do', code: h.code, token: js[0].token, intent: { t: 'start' } })) as any).error).toBe('host'); await handle(db, { op: 'do', code: h.code, token: h.token, intent: { t: 'start' } });
     const again = (await handle(db, { op: 'join', code: h.code, token: js[2].token })) as any; expect(again.view.me.id).toBe(js[2].view.me.id); expect(again.view.phase).toBe('roles');
-    const bad = (await handle(db, { op: 'do', code: h.code, token: js[1].token, intent: { t: 'paths' } as any })) as any; expect(bad.error).toBeTruthy(); expect(bad.view.phase).toBe('roles');
+    const bad = (await handle(db, { op: 'do', code: h.code, token: js[1].token, intent: { t: 'path' } as any })) as any; expect(bad.error).toBeTruthy(); expect(bad.view.phase).toBe('roles');
   });
 });
 describe('texts', () => { it('has every line in four languages with the same blanks', () => { for (const [k, v] of Object.entries(ALL)) { expect(v.length, k).toBe(4); const b = v.map(x => (x.match(/\{\w+\}/g) ?? []).sort().join()); expect(new Set(b).size, k).toBe(1); } }); });

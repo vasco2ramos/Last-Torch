@@ -1,4 +1,4 @@
-import type { State, Room, Mark, Char, Group, Ev, Lang, Theme, Phase, Clue, Note, Offer, Claim, BossAct, BossKind, Loyalty } from './types';
+import type { State, Room, Mark, Char, Group, Ev, Lang, Theme, Phase, Path, Clue, Note, Offer, Claim, BossAct, BossKind, Loyalty } from './types';
 import { P, waiting, groupOf, spoilsPot, needed, ranking, isBot } from './core';
 
 export type PubPlayer = { id: string; name: string; char: Char | null; bot: boolean; away: boolean; hearts: number; gold: number; alive: boolean; done: boolean; glory?: number; gain?: number; hidden?: number; loyalty?: Loyalty; stats?: State['players'][0]['stats']; banked?: number };
@@ -10,7 +10,7 @@ export type Me = {
 };
 export type View = {
   v: number; now: number; phase: Phase; start: number; deadline: number; paused: number | null; lang: Lang; floors: number; floor: number; stop: number; themes: Theme[]; leader: string | null;
-  players: PubPlayer[]; groups: PubGroup[]; split: boolean; claims: Claim[]; hist: { floor: number; stop: number; rooms: Room[] }[]; heartsLost: number;
+  players: PubPlayer[]; groups: PubGroup[]; fork: { calm: Path; route: Path | null; tally: [number, number] | null; mine: Path | null } | null; claims: Claim[]; hist: { floor: number; stop: number; route: Path | null; rooms: Room[] }[]; heartsLost: number;
   boss: { kind: BossKind; hp: number; max: number; extra: number; round: number; ev: Ev[]; dead: boolean; choice: Record<string, BossAct> | null; reward: boolean } | null;
   camp: 'hearts' | 'gold' | null; pot: number; spoils: Record<string, number> | null; dragonDead: boolean | null; wiped: boolean; order: string[] | null; me: Me | null; hasBots: boolean;
 };
@@ -36,7 +36,7 @@ export function viewFor(s: State, viewer: string, now: number): View {
       ...(scores ? { glory: p.glory, gain: p.glory - (s.before[p.id] ?? 0) } : {}),
       ...(fin ? { hidden: p.hidden, loyalty: p.loyalty, stats: p.stats, banked: p.banked } : {}),
     })),
-    groups: s.groups.map(grp), split: s.groups.length > 1, claims: s.claims, hist: s.hist, heartsLost: s.heartsLost,
+    groups: s.groups.map(grp), fork: s.phase === 'fork' || (s.phase === 'clues' && s.stop === 1) ? { calm: s.calm, route: s.phase === 'fork' ? null : s.route, tally: s.phase === 'fork' ? null : [Object.values(s.pathVotes).filter(x => x === 'A').length, Object.values(s.pathVotes).filter(x => x === 'B').length], mine: me ? s.pathVotes[me.id] ?? null : null } : null, claims: s.claims, hist: s.hist, heartsLost: s.heartsLost,
     boss: s.boss && { kind: s.boss.kind, hp: s.boss.hp, max: s.boss.max, extra: s.boss.extra, round: s.boss.round, dead: s.boss.dead, ev: s.phase === 'bossReveal' ? s.boss.ev : [], choice: s.phase === 'bossReveal' ? s.boss.choice : null, reward: s.boss.dead },
     camp: s.campDone, pot: s.phase === 'spoils' ? spoilsPot(s) : 0, spoils: s.phase === 'bank' || s.phase === 'scores' ? s.split : null,
     dragonDead: fin ? s.dragonDead : null, wiped: s.wiped, order: fin ? ranking(s).map(p => p.id) : null, hasBots: s.players.some(isBot),

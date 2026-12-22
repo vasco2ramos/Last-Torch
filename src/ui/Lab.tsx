@@ -9,7 +9,7 @@ import { LANGS, guessLang, roomName } from '../i18n';
 type Seat = 'me' | 'bot';
 const JUMPS: [string, (s: State) => boolean][] = [
   ...[0, 1, 2].flatMap(f => [
-    [`F${f + 1} stop 1`, s => s.floor === f && s.stop === 0 && s.phase === 'clues'], [`F${f + 1} split`, s => s.floor === f && s.phase === 'split'], [`F${f + 1} crossroads`, s => s.floor === f && s.stop === 3 && s.phase === 'clues'],
+    [`F${f + 1} stop 1`, s => s.floor === f && s.stop === 0 && s.phase === 'clues'], [`F${f + 1} fork`, s => s.floor === f && s.phase === 'fork'], [`F${f + 1} crossroads`, s => s.floor === f && s.stop === 3 && s.phase === 'clues'],
     [`F${f + 1} camp`, s => s.floor === f && s.phase === 'camp'], [`F${f + 1} boss`, s => s.floor === f && s.phase === 'bossIntro'], [`F${f + 1} spoils`, s => s.floor === f && s.phase === 'spoils'],
   ] as [string, (s: State) => boolean][]),
   ['Next monster fight', s => s.phase === 'monster'], ['Finale', s => s.phase === 'finale'],
@@ -29,7 +29,7 @@ export function Lab() {
     const g = s.current!; if (g.phase === 'lobby') play(g, 'host', { t: 'start' }, now()); const c: State = structuredClone(g), hum = c.players.filter(p => !p.bot && !p.away).map(p => p.id); c.players.forEach(p => { if (hum.includes(p.id)) p.away = true; }); c.pausedLeft = null; let ok = false;
     for (let i = 0; i < 400 && c.phase !== 'lobby'; i++) { play(c, 'host', { t: 'skip' }, now()); if (JUMPS[k][1](c)) { ok = true; break; } if (c.phase === 'finale') break; }
     if (!ok) { setNote('That moment isn’t ahead in this game. Start a new one or pick more floors.'); return; }
-    setNote(''); c.players.forEach(p => { if (hum.includes(p.id)) p.away = false; }); for (const id of hum) { c.groups.forEach(q => { delete q.fights[id]; if (c.phase === 'vote') delete q.votes[id]; }); if (c.boss) delete c.boss.choice[id]; delete c.act[id]; delete c.bank[id]; if (c.leader === id) { c.vanguardPick = null; c.campPick = null; c.split = null; if (c.phase === 'split') c.paths = null; } } c.start = now(); if (c.deadline) c.deadline = now() + CFG.time[c.phase][0] * 1000 * c.speed; s.current = c; bump(x => x + 1);
+    setNote(''); c.players.forEach(p => { if (hum.includes(p.id)) p.away = false; }); for (const id of hum) { c.groups.forEach(q => { delete q.fights[id]; if (c.phase === 'vote') delete q.votes[id]; }); if (c.boss) delete c.boss.choice[id]; delete c.act[id]; delete c.bank[id]; if (c.phase === 'fork') delete c.pathVotes[id]; if (c.leader === id) { c.vanguardPick = null; c.campPick = null; c.split = null; } } c.start = now(); if (c.deadline) c.deadline = now() + CFG.time[c.phase][0] * 1000 * c.speed; s.current = c; bump(x => x + 1);
   };
   const g = s.current, V = g?.v, views = useMemo(() => (g ? { tv: viewFor(g, 'host', now()), ph: g.players.some(p => p.id === who) ? viewFor(g, who, now()) : null } : null), [g, V, who, now]); // eslint-disable-line
   if (!g || !views) return null;

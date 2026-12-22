@@ -1,7 +1,7 @@
 import { CFG } from './config';
 import type { State, Player, Group, Room, Offer, Mark, Fact } from './types';
 import { MARKS, twin } from '../art/marks';
-import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, playerIntent, randomPaths, spoilsPot } from './core';
+import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, playerIntent, spoilsPot } from './core';
 
 const PRIOR: Record<Room, number> = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
 const WORTH: Record<Room, number> = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
@@ -45,7 +45,10 @@ export function botPhase(s: State, only?: string) {
       continue;
     }
     switch (s.phase) {
-      case 'split': if (lead) act(p, { t: 'paths', paths: randomPaths(s) }); break;
+      case 'fork': {
+        const other = s.calm === 'A' ? 'B' : 'A', l = living(s), weak = l.reduce((a, q) => a + q.hearts, 0) / l.length < 2.5 || p.hearts === 1;
+        act(p, { t: 'path', to: rnd(s) < (sv ? 0.2 : weak ? 0.8 : 0.4) ? s.calm : other }); break;
+      }
       case 'talk': {
         if (!g) break;
         // Bots say what they know in words. A servant bends one of its two pieces.

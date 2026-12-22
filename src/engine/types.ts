@@ -9,7 +9,8 @@ export type Theme = 'road' | 'halls' | 'lair';
 export type BossKind = 'gatekeeper' | 'golem' | 'dragon';
 export type BossAct = 'strike' | 'strong' | 'guard' | 'loot';
 export type Lang = 'en' | 'pt' | 'es' | 'it';
-export type Phase = 'lobby' | 'roles' | 'intro' | 'split' | 'clues' | 'talk' | 'vote' | 'tie' | 'act' | 'monster' | 'reveal'
+export type Path = 'A' | 'B';
+export type Phase = 'lobby' | 'roles' | 'intro' | 'fork' | 'clues' | 'talk' | 'vote' | 'tie' | 'act' | 'monster' | 'reveal'
   | 'camp' | 'bossIntro' | 'bossPick' | 'bossReveal' | 'spoils' | 'bank' | 'scores' | 'finale';
 // Two pieces that never fit each other: a mark on one door, and what a different mark means.
 export type Clue = { door: number; mark: Mark; about: Mark; fact: Fact };
@@ -35,18 +36,18 @@ export type Boss = {
 export type State = {
   v: number; rng: number; phase: Phase; start: number; deadline: number; pausedLeft: number | null; speed: number;
   hostLang: Lang; floors: number; floorsSet: boolean; floor: number; stop: number; themes: Theme[]; leader: string | null;
-  players: Player[]; groups: Group[]; paths: Record<string, 'A' | 'B'> | null; ready: string[];
+  players: Player[]; groups: Group[]; calm: Path; route: Path | null; pathVotes: Record<string, Path>; ready: string[];
   act: Record<string, { target?: string; guess?: Room; bet?: string }>; vanguardPick: string | null; tiePick: number | null;
   offers: Offer[]; claims: Claim[]; heartsLost: number; boss: Boss | null; campPick: 'hearts' | 'gold' | null; campDone: 'hearts' | 'gold' | null;
   split: Record<string, number> | null; bank: Record<string, { hearts: number; bank: number }>; dragonDead: boolean | null; wiped: boolean;
-  before: Record<string, number>; seq: number; hist: { floor: number; stop: number; rooms: Room[] }[]; force: Room | null;
+  before: Record<string, number>; seq: number; hist: { floor: number; stop: number; route: Path | null; rooms: Room[] }[]; force: Room | null;
 };
 export type Intent =
   | { t: 'char'; char: Char } | { t: 'lang'; lang: Lang } | { t: 'ready' } | { t: 'vote'; door: number } | { t: 'tie'; door: number }
   | { t: 'vanguard'; to: string } | { t: 'target'; to: string | null } | { t: 'guess'; room: Room } | { t: 'bet'; to: string }
   | { t: 'peek'; door: number } | { t: 'bard'; to: string } | { t: 'offer'; to: string; amt: number; door: number }
   | { t: 'answer'; id: number; yes: boolean } | { t: 'say'; door: number; fact: Fact } | { t: 'fight'; yes: boolean }
-  | { t: 'camp'; pick: 'hearts' | 'gold' } | { t: 'paths'; paths: Record<string, 'A' | 'B'> } | { t: 'boss'; act: BossAct }
+  | { t: 'camp'; pick: 'hearts' | 'gold' } | { t: 'path'; to: Path } | { t: 'boss'; act: BossAct }
   | { t: 'spoils'; split: Record<string, number> } | { t: 'bank'; hearts: number; bank: number }
   // host only
   | { t: 'start' } | { t: 'floors'; n: number } | { t: 'hostLang'; lang: Lang } | { t: 'addBot' } | { t: 'kick'; id: string }
