@@ -37,7 +37,7 @@ export function Lab() {
     <div className="row"><h1 className="gold" style={{ fontSize: 26 }}>Last Torch</h1><span className="dim small">Test lab. Everything runs on this page.</span><span className="sp" />{LANGS.map(x => <button key={x.id} className={'b sm' + (lang === x.id ? ' on' : '')} onClick={() => { setLang(x.id); play(g, 'host', { t: 'hostLang', lang: x.id }, now()); g.players.forEach(p => (p.lang = x.id)); bump(k => k + 1); }}>{x.id.toUpperCase()}</button>)}</div>
     <div className="grid">
       <div className="col"><TV v={views.tv} now={now} host={send('host')} quiet />
-        <div className="panel col"><div className="row">
+        <div className="panel col ctl"><div className="row">
           <label>Players <select value={n} onChange={e => setN(+e.target.value)}>{[4, 5, 6, 7, 8].map(x => <option key={x}>{x}</option>)}</select></label><label>Floors <select value={fl} onChange={e => setFl(+e.target.value)}>{[1, 2, 3].map(x => <option key={x}>{x}</option>)}</select></label>
           <label>Others are <select value={seats} onChange={e => setSeats(e.target.value as Seat)}><option value="bot">bots</option><option value="me">me, on every phone</option></select></label>
           <button className="b sm go" onClick={() => { boot(lang, n, fl, speed, seats); setNote(''); }}>New game</button></div>
