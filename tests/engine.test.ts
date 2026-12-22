@@ -24,6 +24,22 @@ describe('rules', () => {
   it('has 1 servant up to 6 players and 2 from 7', () => { for (const [n, k] of [[4, 1], [6, 1], [7, 2], [8, 2]]) expect(runGame(1, n).s.players.filter(p => p.loyalty === 'servant').length).toBe(k); });
   it('only allows repeated characters once all six are taken', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'char', char: 'thief' }, 0); expect(() => play(s, 'b', { t: 'char', char: 'thief' }, 0)).toThrow('taken'); });
 });
+describe('fight or sneak', () => {
+  // Sets up one monster room and returns each player's change in gold and hearts.
+  const room = (n: number, sneaks: number, slow = false) => {
+    const s = createGame(n * 10 + sneaks); s.force = 'monster'; for (let i = 0; i < Math.max(4, n); i++) { addPlayer(s, 'p' + i, 'P' + i, 'en'); s.players[i].char = 'bard'; }
+    play(s, 'host', { t: 'start' }, 0); while (s.phase !== 'monster') play(s, 'host', { t: 'skip' }, 0);
+    s.players.forEach((p, i) => { if (i >= n) { p.alive = false; p.hearts = 0; p.gold = 0; } });
+    const before = s.players.map(p => [p.gold, p.hearts]); for (let i = 0; i < n; i++) if (!slow) play(s, 'p' + i, { t: 'fight', yes: i >= sneaks }, 0); play(s, 'host', { t: 'skip' }, 0);
+    expect(s.phase).toBe('reveal'); return s.players.slice(0, n).map((p, i) => ({ gold: p.gold - before[i][0], hearts: p.hearts - before[i][1] }));
+  };
+  const lost = (r: { hearts: number }[]) => -r.reduce((a, x) => a + x.hearts, 0);
+  it('pays everyone when all fight', () => { for (const n of [2, 5, 8]) expect(room(n, 0).every(x => x.gold === 2 && x.hearts === 0)).toBe(true); });
+  it('counts a missed choice as fighting', () => { expect(room(5, 0, true).every(x => x.gold === 2 && x.hearts === 0)).toBe(true); });
+  it('makes a lone sneak rich and hurts one fighter', () => { for (const n of [2, 5, 8]) { const r = room(n, 1); expect(r[0]).toEqual({ gold: 4, hearts: 0 }); expect(r.slice(1).every(x => x.gold === 0)).toBe(true); expect(lost(r)).toBe(1); } });
+  it('catches two or more sneaks', () => { const r = room(5, 2); expect(r.slice(0, 2).every(x => x.gold === 0 && x.hearts === -1)).toBe(true); expect(r.slice(2).every(x => x.gold === 1 && x.hearts === 0)).toBe(true); });
+  it('hurts everyone when fewer than half fight', () => { for (const [n, k] of [[2, 2], [5, 3], [5, 5], [8, 5]]) expect(room(n, k).every(x => x.gold === 0 && x.hearts === -1)).toBe(true); });
+});
 describe('secrets', () => {
   it('never puts loyalty, clues, unopened rooms or secret glory in another device’s view', () => {
     let checked = 0;

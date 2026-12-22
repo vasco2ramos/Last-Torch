@@ -15,7 +15,7 @@ export const CFG = {
   hero: { dragonDead: 3 },
   boss: { rounds: 3, hpPerPlayer: 2, dragonHpPerPlayer: 2.85, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
   spoils: { perPlayer: 2, maxEach: 4 },
-  monster: { needShare: 0.5, purse: 2 },
+  monster: { needShare: 0.5, allFight: 2, loneSneak: 4, fighter: 1 },
   stops: 4,
   // Seconds per phase, and the shortest a phase can last when everyone is done early.
   time: {

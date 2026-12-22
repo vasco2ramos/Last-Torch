@@ -15,7 +15,7 @@ var CFG = {
   hero: { dragonDead: 3 },
   boss: { rounds: 3, hpPerPlayer: 2, dragonHpPerPlayer: 2.85, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
   spoils: { perPlayer: 2, maxEach: 4 },
-  monster: { needShare: 0.5, purse: 2 },
+  monster: { needShare: 0.5, allFight: 2, loneSneak: 4, fighter: 1 },
   stops: 4,
   // Seconds per phase, and the shortest a phase can last when everyone is done early.
   time: {
@@ -162,7 +162,7 @@ function botPhase(s, only) {
         break;
       }
       case "monster":
-        if (g && g.doors[g.winner].room === "monster") act(p, { t: "fight", yes: rnd(s) < (sv ? 0.3 : p.hearts === 1 ? 0.5 : 0.72) });
+        if (g && g.doors[g.winner].room === "monster") act(p, { t: "fight", yes: rnd(s) >= (sv ? 0.5 : (mates.length < 2 ? 0.5 : 1.1 / (mates.length + 1)) * (p.hearts === 1 ? 0.6 : 1)) });
         break;
       case "camp":
         if (lead) {
@@ -600,12 +600,30 @@ function resolveRooms(s) {
         if (rest.length) hurt(s, pick(s, rest).id, 1, g.ev, shields);
       }
       if (room === "monster") {
-        const F = L.filter((p) => g.fights[p.id]);
+        for (const p of L) g.fights[p.id] ??= true;
+        const F = L.filter((p) => g.fights[p.id]), S = L.filter((p) => !g.fights[p.id]);
         g.beaten = F.length >= needed(L.length);
-        L.forEach((p) => g.ev.push({ k: g.fights[p.id] ? "fights" : "hides", who: p.id }));
-        g.ev.push({ k: "monster", ok: g.beaten, n: F.length });
-        if (g.beaten) F.forEach((p) => gold(p, CFG.monster.purse));
-        else (F.length ? F : L).forEach((p) => hurt(s, p.id, 1, g.ev, shields));
+        const fell = () => g.ev.push({ k: "monster", ok: g.beaten, n: F.length });
+        L.forEach((p) => g.ev.push({ k: g.fights[p.id] ? "fights" : "sneaks", who: p.id }));
+        if (!g.beaten) {
+          fell();
+          L.forEach((p) => hurt(s, p.id, 1, g.ev, shields));
+        } else if (!S.length) {
+          fell();
+          F.forEach((p) => gold(p, CFG.monster.allFight));
+        } else if (S.length === 1) {
+          g.ev.push({ k: "away", who: S[0].id });
+          gold(S[0], CFG.monster.loneSneak);
+          hurt(s, pick(s, F).id, 1, g.ev, shields);
+          fell();
+        } else {
+          g.ev.push({ k: "caught" });
+          S.forEach((p) => hurt(s, p.id, 1, g.ev, shields));
+          fell();
+          F.forEach((p) => {
+            if (p.alive) gold(p, CFG.monster.fighter);
+          });
+        }
       }
       if (room === "shrine") {
         const m = Math.min(...L.map((p) => p.hearts));

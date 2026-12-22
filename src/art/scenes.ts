@@ -159,7 +159,7 @@ function effects(c: Ctx, cur: Step[], pos: Pos) {
     if (e.k === 'rob' && B && pos[e.to!]) { const a = pos[e.to!], u = Math.min(1, f * 1.4); if (e.ok) for (let i = 0; i < (e.n ?? 1); i++) { const z = Math.max(0, Math.min(1, u * 1.3 - i * 0.15)); p.blit(coinSprite, a.x + (B.x - a.x) * z, a.y - 16 + (B.y - a.y) * z - Math.sin(z * 3.1) * 22); } else up(B, '!', '#ff6b5e'); }
     if (e.k === 'death' && A) { for (let i = 0; i < 16; i++) p.rect(A.x - 8 + noise(i) * 16, A.y - 8 - f * 40 * noise(i + 9), 1, 2, hex('#9fe8ff')); L.push({ x: A.x, y: A.y - 14, r: 48, c: [0, 40, 80] }); }
     if (e.k === 'fights' && A) { p.line(A.x - 5, A.y - 28, A.x + 6, A.y - 39, hex('#fff6e0'), 2); p.line(A.x - 5, A.y - 39, A.x + 6, A.y - 28, hex('#d5dcea'), 2); }
-    if (e.k === 'hides' && A) up(A, '…', '#9fb4d8');
+    if ((e.k === 'sneaks' || e.k === 'hides') && A) up(A, '…', '#9fb4d8');
     if (e.k === 'bet' && A) up(A, '+1', '#9fe8ff');
     if (e.k === 'offer' && B) p.blit(coinSprite, B.x - 2, B.y - 34); if (e.k === 'bard' && B) for (let i = 0; i < 3; i++) { p.rect(B.x - 8 + i * 8, B.y - 30 - ((f * 14 + i * 5) % 12), 2, 2, hex('#8fc4ff')); p.rect(B.x - 7 + i * 8, B.y - 34 - ((f * 14 + i * 5) % 12), 1, 5, hex('#8fc4ff')); }
     if (e.k === 'vanguard' && A) { L.push({ x: A.x, y: A.y - 10, r: 40, c: [80, 40, 0] }); }

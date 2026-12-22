@@ -227,11 +227,16 @@ function resolveRooms(s: State) {
         hurt(s, first, 1, g.ev, shields); if (rest.length) hurt(s, pick(s, rest).id, 1, g.ev, shields);
       }
       if (room === 'monster') {
-        // Enough fighters: it falls and they share its gold. Too few: they pay for it. Nobody at all: everyone does.
-        const F = L.filter(p => g.fights[p.id]); g.beaten = F.length >= needed(L.length);
-        L.forEach(p => g.ev.push({ k: g.fights[p.id] ? 'fights' : 'hides', who: p.id }));
-        g.ev.push({ k: 'monster', ok: g.beaten, n: F.length });
-        if (g.beaten) F.forEach(p => gold(p, CFG.monster.purse)); else (F.length ? F : L).forEach(p => hurt(s, p.id, 1, g.ev, shields));
+        // Fight or sneak. A lone sneak gets rich and a fighter pays for the gap. Two or more get caught.
+        // With fewer than half fighting, the monster wins and everybody pays.
+        for (const p of L) g.fights[p.id] ??= true; // Too slow to choose counts as fighting.
+        const F = L.filter(p => g.fights[p.id]), S = L.filter(p => !g.fights[p.id]); g.beaten = F.length >= needed(L.length);
+        const fell = () => g.ev.push({ k: 'monster', ok: g.beaten, n: F.length });
+        L.forEach(p => g.ev.push({ k: g.fights[p.id] ? 'fights' : 'sneaks', who: p.id }));
+        if (!g.beaten) { fell(); L.forEach(p => hurt(s, p.id, 1, g.ev, shields)); }
+        else if (!S.length) { fell(); F.forEach(p => gold(p, CFG.monster.allFight)); }
+        else if (S.length === 1) { g.ev.push({ k: 'away', who: S[0].id }); gold(S[0], CFG.monster.loneSneak); hurt(s, pick(s, F).id, 1, g.ev, shields); fell(); }
+        else { g.ev.push({ k: 'caught' }); S.forEach(p => hurt(s, p.id, 1, g.ev, shields)); fell(); F.forEach(p => { if (p.alive) gold(p, CFG.monster.fighter); }); }
       }
       if (room === 'shrine') { const m = Math.min(...L.map(p => p.hearts)); const t = pick(s, L.filter(p => p.hearts === m)); if (heal(t, 1)) g.ev.push({ k: 'heart', who: t.id }); }
     }

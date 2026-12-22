@@ -80,7 +80,7 @@ export function botPhase(s: State, only?: string) {
         if (p.char === 'scout') act(p, { t: 'guess', room: sv && rnd(s) < 0.4 ? pick(s, ROOMS) : best(ROOMS, r => b[r]) });
         break;
       }
-      case 'monster': if (g && g.doors[g.winner!].room === 'monster') act(p, { t: 'fight', yes: rnd(s) < (sv ? 0.3 : p.hearts === 1 ? 0.5 : 0.72) }); break;
+      case 'monster': if (g && g.doors[g.winner!].room === 'monster') act(p, { t: 'fight', yes: rnd(s) >= (sv ? 0.5 : (mates.length < 2 ? 0.5 : 1.1 / (mates.length + 1)) * (p.hearts === 1 ? 0.6 : 1)) }); break;
       case 'camp': if (lead) { const l = living(s); act(p, { t: 'camp', pick: sv || l.reduce((a, q) => a + q.hearts, 0) / l.length > 2.7 ? 'gold' : 'hearts' }); } break;
       case 'bossPick': {
         const b = s.boss!, r = rnd(s), rich = Math.max(...living(s).map(q => q.gold)) === p.gold && p.gold > 0;
