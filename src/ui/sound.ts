@@ -1,7 +1,25 @@
+import { playMusic } from './music';
+import type { View } from '../engine/view';
+import { secs, timeline } from '../art/timeline';
 // Small chip-style sound effects, made on the fly.
-let ac: AudioContext | null = null, on = false;
+let ac: AudioContext | null = null, on = true;
+try { on = typeof localStorage === 'undefined' || localStorage.getItem('lt-sound') !== 'off'; } catch { /* private mode */ }
 export const soundOn = () => on;
-export function setSound(x: boolean) { on = x; if (x) { ac ??= new AudioContext(); void ac.resume(); } }
+// Browsers only allow sound after a tap, so this runs on the first one.
+export function wakeSound() { if (!on) return; ac ??= new AudioContext(); if (ac.state !== 'running') void ac.resume(); }
+export function setSound(x: boolean) { on = x; try { localStorage.setItem('lt-sound', x ? 'on' : 'off'); } catch { /* private mode */ } if (x) wakeSound(); else playMusic(ac, null); }
+const DRAMA = ['monster', 'trap', 'trapped', 'treasure', 'shrine', 'empty'];
+// Which music fits what's on screen right now.
+export function trackFor(v: View, now: number): string {
+  if (v.phase === 'finale') return v.dragonDead ? 'win' : 'lose';
+  if (['bossIntro', 'bossPick', 'bossReveal'].includes(v.phase)) return v.boss!.kind;
+  if (['lobby', 'roles', 'camp', 'bank', 'scores'].includes(v.phase)) return 'camp';
+  if (v.phase === 'spoils') return 'treasure'; if (v.phase === 'monster') return 'monster';
+  if (v.phase === 'reveal') { const open = v.groups.filter(g => { const o = timeline(g.ev, 11.6).find(x => x.ev.k === 'open'); return g.room === 'monster' || !o || secs(v, now) > o.at + 0.7; }).map(g => g.room!); const r = DRAMA.find(x => open.includes(x as 'trap')); if (r) return r === 'trapped' ? 'trap' : r; }
+  return v.themes[v.floor] ?? 'camp';
+}
+export function music(v: View, now: number) { if (on) playMusic(ac, v.paused !== null ? null : trackFor(v, now)); }
+export const stopMusic = () => playMusic(ac, null);
 function tone(f: number, to: number, len: number, type: OscillatorType = 'square', vol = 0.06, at = 0) { if (!ac || !on) return; const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + at; o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + len); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + len); o.connect(g).connect(ac.destination); o.start(t); o.stop(t + len); }
 function hiss(len: number, freq: number, vol = 0.12, at = 0) { if (!ac || !on) return; const b = ac.createBuffer(1, ac.sampleRate * len, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length); const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = b; f.type = 'lowpass'; f.frequency.value = freq; g.gain.value = vol; s.connect(f).connect(g).connect(ac.destination); s.start(ac.currentTime + at); }
 export const sfx: Record<string, () => void> = {

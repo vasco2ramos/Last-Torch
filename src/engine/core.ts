@@ -1,13 +1,11 @@
 import { CFG } from './config';
-import type { State, Room, Sign, Char, Theme, Group, Player, Intent, Lang, Clue, Ev, BossKind, Phase } from './types';
+import type { State, Room, Fact, Mark, Char, Theme, Group, Player, Intent, Lang, Clue, Ev, BossKind, Phase } from './types';
 import { botPhase, botOffer } from './bots';
+import { MARKS, twin } from '../art/marks';
 
-export const SIGNS: Record<Room, Sign[]> = {
-  treasure: ['coins', 'torch', 'silence'], trapped: ['coins', 'scratch', 'silence'], trap: ['silence', 'scratch', 'drip'],
-  monster: ['growl', 'smoke', 'scratch'], shrine: ['chant', 'torch', 'drip'], empty: ['silence', 'drip', 'smoke'],
-};
-export const ROOMS = Object.keys(SIGNS) as Room[];
-export const ALL_SIGNS: Sign[] = ['coins', 'torch', 'silence', 'scratch', 'drip', 'growl', 'smoke', 'chant'];
+export const FACTS: Record<Room, Fact[]> = { treasure: ['gold', 'safe'], trapped: ['gold', 'blood'], trap: ['nogold', 'blood'], monster: ['nogold', 'blood'], shrine: ['nogold', 'safe'], empty: ['nogold', 'safe'] };
+export const ROOMS = Object.keys(FACTS) as Room[];
+export const ALL_FACTS: Fact[] = ['gold', 'nogold', 'blood', 'safe'];
 export const CHARS: Char[] = ['knight', 'healer', 'thief', 'scout', 'merchant', 'bard'];
 export const SAFE: Room[] = ['treasure', 'shrine', 'empty'];
 const BOTS = ['Tomé', 'Inês', 'Lola', 'Rui', 'Nuria', 'Beppo', 'Olga', 'Kit', 'Zé', 'Marta'];
@@ -70,7 +68,7 @@ export function waiting(s: State): string[] {
     case 'roles': case 'clues': case 'talk': case 'scores': return out(p => !s.ready.includes(p.id));
     case 'vote': return out(p => p.alive && groupOf(s, p.id)?.votes[p.id] === undefined);
     case 'act': return out(p => (p.alive ? !s.ready.includes(p.id) : !s.act[p.id]?.bet));
-    case 'monster': return out(p => { const g = groupOf(s, p.id); return p.alive && !!g && g.doors[g.winner!].room === 'monster' && g.swings[p.id] === undefined; });
+    case 'monster': return out(p => { const g = groupOf(s, p.id); return p.alive && !!g && g.doors[g.winner!].room === 'monster' && g.fights[p.id] === undefined; });
     case 'bossPick': return out(p => (p.alive ? !s.boss!.choice[p.id] : !s.act[p.id]?.bet));
     case 'bank': return out(p => p.alive && !s.bank[p.id]);
     case 'tie': return lead(s.tiePick !== null);
@@ -141,26 +139,27 @@ function makeDoors(s: State, count: number) {
   const kinds: Room[] = [weighted(s, [['treasure', 46], ['shrine', 26], ['empty', 28]])];
   while (kinds.length < count) { const k = weighted(s, DANGER[th]); if (!kinds.includes(k)) kinds.push(k); }
   if (s.force) kinds.fill(s.force);
-  return shuffle(s, kinds).map(room => ({ room, signs: shuffle(s, SIGNS[room]).slice(0, 2) }));
+  const marks = shuffle(s, [...MARKS]).slice(0, count);
+  return shuffle(s, kinds).map((room, i) => ({ room, mark: marks[i] }));
 }
+// Everyone gets a mark they saw and the meaning of a mark they didn't see. Marks mean something new at every stop.
 function dealClues(s: State, g: Group) {
-  const pool = shuffle(s, g.doors.flatMap((d, i) => d.signs.map(sign => ({ kind: 'sign', door: i, sign }) as Clue)));
-  const present = [...new Set(g.doors.flatMap(d => d.signs))];
-  const means = shuffle(s, present).map(sign => ({ kind: 'means', sign, rooms: ROOMS.filter(r => SIGNS[r].includes(sign)) }) as Clue);
-  const never = shuffle(s, [...new Set(g.doors.map(d => d.room))].flatMap(room => ALL_SIGNS.filter(x => !SIGNS[room].includes(x)).map(sign => ({ kind: 'never', sign, room }) as Clue)));
-  const heroes = shuffle(s, liveIn(s, g).filter(p => p.loyalty === 'hero'));
-  heroes.forEach((p, i) => {
-    const lore = i > 0 && (rnd(s) < CFG.loreShare || !pool.length);
-    const c = lore ? ((rnd(s) < 0.75 ? means.pop() : never.pop()) ?? never.pop()) : pool.pop();
-    p.clue = c ?? { kind: 'sign', door: 0, sign: g.doors[0].signs[0] };
+  const ps = shuffle(s, liveIn(s, g)), D = g.doors, on = D.map(d => d.mark), start = Math.floor(rnd(s) * D.length);
+  const told = D.map(d => shuffle(s, FACTS[d.room])), used = D.map(() => 0);
+  // With 4 or more people, one of them knows about a mark that isn't here: the look-alike of a real one, with the opposite meaning.
+  const fakes = D.filter(d => !on.includes(twin(d.mark))), decoy = ps.length >= 4 && fakes.length ? pick(s, fakes) : null, odd = decoy ? Math.floor(rnd(s) * ps.length) : -1;
+  ps.forEach((p, i) => {
+    const door = (start + i) % D.length;
+    if (i === odd) { const f = pick(s, FACTS[decoy!.room]), flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'safe', safe: 'blood' }; p.clue = { door, mark: on[door], about: twin(decoy!.mark), fact: flip[f] }; return; }
+    const others = D.map((_, k) => k).filter(k => k !== door), low = Math.min(...others.map(k => used[k])), k = pick(s, others.filter(x => used[x] === low));
+    p.clue = { door, mark: on[door], about: on[k], fact: told[k][used[k]++ % 2] };
   });
 }
 function startStop(s: State, now: number) {
   s.act = {}; s.vanguardPick = null; s.tiePick = null; s.offers = []; s.claims = [];
   for (const p of s.players) { p.clue = null; p.notes = []; }
   const mk = (id: 'A' | 'B', loc: string, players: string[]): Group => ({
-    id, loc, players, doors: makeDoors(s, rnd(s) < 0.45 ? 2 : 3), votes: {}, winner: null, tied: [], vanguard: null, swings: {},
-    zone: Math.floor(rnd(s) * (100 - CFG.monster.zoneWidth - 20)) + 10, ev: [],
+    id, loc, players, doors: makeDoors(s, rnd(s) < 0.45 ? 2 : 3), votes: {}, winner: null, tied: [], vanguard: null, fights: {}, ev: [],
   });
   const all = s.players.map(p => p.id), mid = s.stop === 1 || s.stop === 2;
   let a: string[] = [], b: string[] = [];
@@ -209,6 +208,7 @@ function resolveAct(s: State) {
   }
   return shields;
 }
+export const needed = (n: number) => Math.ceil(n * CFG.monster.needShare);
 function resolveRooms(s: State) {
   const shields: Record<string, string> = {};
   for (const g of s.groups) for (const e of g.ev) if (e.k === 'shield') shields[e.to!] = e.by!;
@@ -227,9 +227,11 @@ function resolveRooms(s: State) {
         hurt(s, first, 1, g.ev, shields); if (rest.length) hurt(s, pick(s, rest).id, 1, g.ev, shields);
       }
       if (room === 'monster') {
-        g.beaten = L.filter(p => g.swings[p.id]).length >= Math.ceil(L.length * CFG.monster.needShare);
-        g.ev.push({ k: 'monster', ok: g.beaten, n: L.filter(p => g.swings[p.id]).length });
-        if (!g.beaten) L.forEach(p => hurt(s, p.id, 1, g.ev, shields));
+        // Enough fighters: it falls and they share its gold. Too few: they pay for it. Nobody at all: everyone does.
+        const F = L.filter(p => g.fights[p.id]); g.beaten = F.length >= needed(L.length);
+        L.forEach(p => g.ev.push({ k: g.fights[p.id] ? 'fights' : 'hides', who: p.id }));
+        g.ev.push({ k: 'monster', ok: g.beaten, n: F.length });
+        if (g.beaten) F.forEach(p => gold(p, CFG.monster.purse)); else (F.length ? F : L).forEach(p => hurt(s, p.id, 1, g.ev, shields));
       }
       if (room === 'shrine') { const m = Math.min(...L.map(p => p.hearts)); const t = pick(s, L.filter(p => p.hearts === m)); if (heal(t, 1)) g.ev.push({ k: 'heart', who: t.id }); }
     }
@@ -449,11 +451,8 @@ export function playerIntent(s: State, id: string, i: Intent) {
       if (isBot(t)) answer(s, o.id, botOffer(s, o)); return;
     }
     case 'answer': { need('talk', 'vote'); alive(); const o = s.offers.find(o => o.id === i.id); if (!o || o.to !== id || o.status !== 'open') no('bad'); answer(s, i.id, i.yes); return; }
-    case 'say': need('talk'); alive(); door(i.door); if (!ALL_SIGNS.includes(i.sign)) no('bad'); if (s.claims.filter(c => c.who === id).length >= 2) no('uses'); s.claims.push({ who: id, door: i.door, sign: i.sign }); return;
-    case 'swing': {
-      need('monster'); alive(); if (!g || g.doors[g.winner!].room !== 'monster' || g.swings[id] !== undefined) no('uses');
-      g!.swings[id] = typeof i.pos === 'number' && i.pos >= g!.zone && i.pos <= g!.zone + CFG.monster.zoneWidth; return;
-    }
+    case 'say': need('talk'); alive(); door(i.door); if (!ALL_FACTS.includes(i.fact)) no('bad'); if (s.claims.filter(c => c.who === id).length >= 3) no('uses'); s.claims.push({ who: id, kind: 'door', door: i.door, fact: i.fact }); return;
+    case 'fight': need('monster'); alive(); if (!g || g.doors[g.winner!].room !== 'monster') no('phase'); g!.fights[id] = i.yes === true; return;
     case 'camp': need('camp'); lead(); if (i.pick !== 'hearts' && i.pick !== 'gold') no('bad'); s.campPick = i.pick; return;
     case 'paths': {
       need('split'); lead(); const l = living(s); const r: Record<string, 'A' | 'B'> = {};

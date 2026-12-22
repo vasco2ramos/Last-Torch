@@ -1,6 +1,7 @@
 import { CFG } from './config';
-import type { State, Player, Group, Room, Offer, Sign } from './types';
-import { SIGNS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, playerIntent, randomPaths, spoilsPot } from './core';
+import type { State, Player, Group, Room, Offer, Mark, Fact } from './types';
+import { MARKS, twin } from '../art/marks';
+import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, playerIntent, randomPaths, spoilsPot } from './core';
 
 const PRIOR: Record<Room, number> = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
 const WORTH: Record<Room, number> = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
@@ -10,9 +11,13 @@ function belief(s: State, p: Player, g: Group) {
   return g.doors.map((d, i) => {
     if (p.loyalty === 'servant') return Object.fromEntries(ROOMS.map(r => [r, r === d.room ? 1 : 0])) as Record<Room, number>;
     const b = { ...PRIOR };
-    const see = (sign: Sign, trust: number) => ROOMS.forEach(r => (b[r] *= SIGNS[r].includes(sign) ? 1 : 1 - trust));
-    if (p.clue?.kind === 'sign' && p.clue.door === i) see(p.clue.sign, 1);
-    s.claims.forEach(c => { if (c.who !== p.id && c.door === i && g.players.includes(c.who)) see(c.sign, 0.75); });
+    const know = (f: Fact, trust: number) => ROOMS.forEach(r => (b[r] *= FACTS[r].includes(f) ? 1 : 1 - trust));
+    const heard = s.claims.filter(c => c.who !== p.id && g.players.includes(c.who));
+    // Join "door 2 has this mark" to "this mark means that", trusting its own eyes more than other people.
+    const marks: [Mark, number][] = [], means: [Mark, Fact, number][] = p.clue ? [[p.clue.about, p.clue.fact, 1]] : [];
+    if (p.clue?.door === i) marks.push([p.clue.mark, 1]);
+    for (const c of heard) { if (c.kind === 'saw' && c.door === i) marks.push([c.mark, 0.8]); if (c.kind === 'means') means.push([c.mark, c.fact, 0.8]); if (c.kind === 'door' && c.door === i) know(c.fact, 0.6); }
+    for (const [m, t] of marks) for (const [n, f, u] of means) if (m === n) know(f, t * u);
     p.notes.forEach(n => {
       if (n.kind === 'peek' && n.door === i) ROOMS.forEach(r => {
         const ok = n.word === 'gold' ? ['treasure', 'trapped'] : n.word === 'danger' ? ['trap', 'monster', 'trapped'] : ['shrine', 'empty']; if (!ok.includes(r)) b[r] = 0;
@@ -43,12 +48,12 @@ export function botPhase(s: State, only?: string) {
       case 'split': if (lead) act(p, { t: 'paths', paths: randomPaths(s) }); break;
       case 'talk': {
         if (!g) break;
-        if (sv) {
-          // Dress a bad door up as a good one, or slander a good one.
-          const bad = g.doors.flatMap((d, i) => (['trap', 'monster', 'trapped'].includes(d.room) ? [i] : []));
-          if (bad.length && rnd(s) < 0.8) act(p, { t: 'say', door: pick(s, bad), sign: pick(s, ['coins', 'torch', 'chant'] as Sign[]) });
-          else act(p, { t: 'say', door: Math.floor(rnd(s) * g.doors.length), sign: pick(s, ['growl', 'smoke', 'scratch'] as Sign[]) });
-        } else if (p.clue?.kind === 'sign' && rnd(s) < 0.92) act(p, { t: 'say', door: p.clue.door, sign: p.clue.sign });
+        // Bots say what they know in words. A servant bends one of its two pieces.
+        const c = p.clue; if (!c) break;
+        let saw: Mark = c.mark, fact: Fact = c.fact; const flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'safe', safe: 'blood' };
+        if (sv) { if (rnd(s) < 0.6) fact = flip[fact]; else saw = rnd(s) < 0.6 ? twin(saw) : pick(s, [...MARKS]); }
+        if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: 'saw', door: c.door, mark: saw });
+        if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: 'means', mark: c.about, fact });
         if (p.char === 'scout' && p.uses && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: 'peek', door: Math.floor(rnd(s) * g.doors.length) });
         if (p.char === 'merchant' && p.gold >= 1 && mates.length && rnd(s) < 0.75) {
           const b = belief(s, p, g).map(value).map(x => (sv ? -x : x)); const to = pick(s, mates);
@@ -75,7 +80,7 @@ export function botPhase(s: State, only?: string) {
         if (p.char === 'scout') act(p, { t: 'guess', room: sv && rnd(s) < 0.4 ? pick(s, ROOMS) : best(ROOMS, r => b[r]) });
         break;
       }
-      case 'monster': if (g && g.doors[g.winner!].room === 'monster') act(p, { t: 'swing', pos: rnd(s) < (sv ? 0.3 : 0.62) ? g.zone + 5 : 0 }); break;
+      case 'monster': if (g && g.doors[g.winner!].room === 'monster') act(p, { t: 'fight', yes: rnd(s) < (sv ? 0.3 : p.hearts === 1 ? 0.5 : 0.72) }); break;
       case 'camp': if (lead) { const l = living(s); act(p, { t: 'camp', pick: sv || l.reduce((a, q) => a + q.hearts, 0) / l.length > 2.7 ? 'gold' : 'hearts' }); } break;
       case 'bossPick': {
         const b = s.boss!, r = rnd(s), rich = Math.max(...living(s).map(q => q.gold)) === p.gold && p.gold > 0;

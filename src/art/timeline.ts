@@ -1,7 +1,7 @@
 import type { Ev } from '../engine/types';
 import type { View } from '../engine/view';
 import { CFG } from '../engine/config';
-const LEN: Record<string, number> = { vanguard: 0.9, shield: 0.8, heal: 0.9, rob: 1.3, offer: 0.6, bard: 0.6, open: 2, monster: 1.2, block: 0.8, armor: 0.6, hit: 0.75, death: 1.1, gold: 0.35, heart: 0.9, bet: 0.7, scramble: 1.1, did: 0.5, dead: 2.4, attack: 0.9, bandit: 0.9 };
+const LEN: Record<string, number> = { vanguard: 0.9, shield: 0.8, heal: 0.9, rob: 1.3, offer: 0.6, bard: 0.6, open: 2, monster: 1.4, fights: 0.55, hides: 0.55, block: 0.8, armor: 0.6, hit: 0.75, death: 1.1, gold: 0.35, heart: 0.9, bet: 0.7, scramble: 1.1, did: 0.5, dead: 2.4, attack: 0.9, bandit: 0.9 };
 export type Step = { ev: Ev; at: number; len: number; i: number };
 export function timeline(ev: Ev[], max: number, skipTo = false): Step[] {
   let t = 0.3; const s = ev.map((e, i) => { const len = LEN[e.k] ?? 0.5, r = { ev: e, at: t, len, i }; t += len; return r; });

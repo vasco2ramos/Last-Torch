@@ -1,11 +1,11 @@
-import type { State, Room, Sign, Char, Group, Ev, Lang, Theme, Phase, Clue, Note, Offer, Claim, BossAct, BossKind, Loyalty } from './types';
-import { P, waiting, groupOf, spoilsPot, ranking, isBot } from './core';
+import type { State, Room, Mark, Char, Group, Ev, Lang, Theme, Phase, Clue, Note, Offer, Claim, BossAct, BossKind, Loyalty } from './types';
+import { P, waiting, groupOf, spoilsPot, needed, ranking, isBot } from './core';
 
 export type PubPlayer = { id: string; name: string; char: Char | null; bot: boolean; away: boolean; hearts: number; gold: number; alive: boolean; done: boolean; glory?: number; gain?: number; hidden?: number; loyalty?: Loyalty; stats?: State['players'][0]['stats']; banked?: number };
-export type PubGroup = { id: 'A' | 'B'; loc: string; players: string[]; doors: number; winner: number | null; tied: number[]; vanguard: string | null; votes: Record<string, number> | null; room: Room | null; swings: number; swung: number; ev: Ev[]; beaten?: boolean };
+export type PubGroup = { id: 'A' | 'B'; loc: string; players: string[]; doors: number; winner: number | null; tied: number[]; vanguard: string | null; votes: Record<string, number> | null; room: Room | null; marks: Mark[] | null; chose: number; need: number; ev: Ev[]; beaten?: boolean };
 export type Me = {
   id: string; loyalty: Loyalty | null; partners: string[]; glory: number; hidden: number; uses: number; goal: number; freeHit: boolean; clue: Clue | null; sight: { group: 'A' | 'B'; doors: Room[] }[] | null;
-  notes: Note[]; offers: Offer[]; vote: number | null; target: string | null; guess: Room | null; bet: string | null; vanguard: string | null; swung: boolean | null; zone: number | null;
+  notes: Note[]; offers: Offer[]; vote: number | null; target: string | null; guess: Room | null; bet: string | null; vanguard: string | null; fight: boolean | null;
   boss: BossAct | null; bank: { hearts: number; bank: number } | null; ready: boolean; said: number; lang: Lang;
 };
 export type View = {
@@ -23,7 +23,8 @@ export function viewFor(s: State, viewer: string, now: number): View {
     return {
       id: g.id, loc: g.loc, players: g.players, doors: g.doors.length, winner: g.winner, tied: s.phase === 'tie' ? g.tied : [], vanguard: g.vanguard ?? (s.phase === 'act' && s.vanguardPick && g.players.includes(s.vanguardPick) ? s.vanguardPick : null),
       votes: shown ? g.votes : null, room: shown ? g.doors[g.winner!].room : monster ? 'monster' : null,
-      swings: Object.values(g.swings).filter(Boolean).length, swung: Object.keys(g.swings).length,
+      marks: shown ? g.doors.map(d => d.mark) : null,
+      chose: Object.keys(g.fights).length, need: needed(g.players.filter(id => P(s, id).alive).length),
       ev: shown ? g.ev : s.phase === 'monster' ? g.ev.filter(e => e.k !== 'bard') : [], beaten: shown ? g.beaten : undefined,
     };
   };
@@ -45,9 +46,8 @@ export function viewFor(s: State, viewer: string, now: number): View {
       sight: me.loyalty === 'servant' && doorsUp ? s.groups.map(g => ({ group: g.id, doors: g.doors.map(d => d.room) })) : null,
       notes: doorsUp ? me.notes : [], offers: s.offers.filter(o => o.from === me.id || o.to === me.id), vote: mg?.votes[me.id] ?? null,
       target: s.act[me.id]?.target ?? null, guess: s.act[me.id]?.guess ?? null, bet: s.act[me.id]?.bet ?? null, vanguard: s.leader === me.id ? s.vanguardPick : null,
-      swung: mg?.swings[me.id] ?? null, zone: s.phase === 'monster' && mg ? mg.zone : null, boss: s.boss?.choice[me.id] ?? null, bank: s.bank[me.id] ?? null,
+      fight: mg?.fights[me.id] ?? null, boss: s.boss?.choice[me.id] ?? null, bank: s.bank[me.id] ?? null,
       ready: s.ready.includes(me.id), said: s.claims.filter(c => c.who === me.id).length, lang: me.lang,
     } : null,
   };
 }
-export type { Sign };

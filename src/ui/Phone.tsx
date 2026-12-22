@@ -1,11 +1,13 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { View, PubPlayer } from '../engine/view';
-import type { Intent, Room, Sign, Char, Theme } from '../engine/types';
+import type { Intent, Room, Fact, Char, Theme } from '../engine/types';
 import { CFG } from '../engine/config';
-import { CHARS, ROOMS, ALL_SIGNS } from '../engine/core';
-import { tr, clueText, noteText, doorName, placeName, floorName, charName, charText, charGoal, roomName, signShort, errorText, bossName, bossText, LANGS, evText } from '../i18n';
+import { CHARS, ROOMS, ALL_FACTS } from '../engine/core';
+import { tr, factText, factShort, noteText, doorName, placeName, floorName, charName, charText, charGoal, roomName, errorText, bossName, bossText, LANGS, evText } from '../i18n';
 import { HeroPic, Hearts, Gold, Fuse, Sprite, Icon, useClock } from './bits';
+import { markSprite } from '../art/marks';
+import { Scene } from './Scene';
 import { shown, secs, steps } from '../art/timeline';
 
 export type Send = (i: Intent) => Promise<string | null>;
@@ -21,7 +23,7 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
   const g = v.groups.find(x => x.players.includes(me.id)), th: Theme = v.themes[v.floor] ?? 'road';
   const mates = v.players.filter(p => p.alive && g?.players.includes(p.id) && p.id !== me.id), leadName = v.leader ? name(v.leader) : '';
   const key = `${v.phase}-${v.floor}-${v.stop}-${v.boss?.round ?? 0}`;
-  const Look = ({ children }: { children?: ReactNode }) => <div className="mid"><h2>{t('look')}</h2>{children}</div>;
+  const look = (children?: ReactNode) => <><Scene v={v} now={now} mine={me.id} /><div className="mid" style={{ margin: 0 }}>{children}</div></>;
   const ReadyBtn = ({ label }: { label?: string }) => <div className="foot"><button className="b go" disabled={me.ready} onClick={() => go({ t: 'ready' })}>{me.ready ? t('readyDone') : label ?? t('ready')}</button></div>;
   const Doors = ({ on, pick, only }: { on: number | null; pick: (i: number) => void; only?: number[] }) => <div className={'doors ' + th}>{Array.from({ length: g!.doors }, (_, i) => <button key={i} className={'b dr' + (on === i ? ' on' : '')} disabled={only && !only.includes(i)} onClick={() => pick(i)}><strong>{i + 1}</strong><span className="small">{doorName(l, th, g!.loc, i)}</span></button>)}</div>;
   const People = ({ list, on, pick, sub, off }: { list: PubPlayer[]; on: string | null; pick: (id: string) => void; sub?: (p: PubPlayer) => ReactNode; off?: (p: PubPlayer) => boolean }) => <div className="ppl">{list.map(p => <button key={p.id} className={'b pp' + (on === p.id ? ' on' : '')} disabled={off?.(p)} onClick={() => pick(p.id)}><HeroPic c={p.char!} k={1.6} /><span>{p.name}</span>{sub?.(p)}</button>)}</div>;
@@ -40,24 +42,24 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
     {pub.char && <div className="panel"><div className="row"><HeroPic c={pub.char} k={2} /><b className="gold">{charName(l, pub.char)}</b></div><p>{charText(l, pub.char)}</p><p className="dim small">{charGoal(l, pub.char, GOAL[pub.char])}</p></div>}
     <ReadyBtn />
   </>;
-  else if (v.phase === 'finale') { const s = secs(v, now()), pos = v.order!.indexOf(me.id) + 1; body = s < 7 && page ? <Look /> : <div className="mid"><HeroPic c={pub.char!} k={4} /><h2 className="gold">{t('place', { n: pos })}</h2><p style={{ fontSize: 44 }}>{pub.glory! + pub.hidden!} {t('glory')}</p><p className="dim">{t(v.dragonDead ? 'dragonDead' : 'dragonWins')}</p><p className="dim">{t('waitAgain')}</p></div>; }
+  else if (v.phase === 'finale') { const s = secs(v, now()), pos = v.order!.indexOf(me.id) + 1; body = s < 7 && page ? look() : <div className="mid"><HeroPic c={pub.char!} k={4} /><h2 className="gold">{t('place', { n: pos })}</h2><p style={{ fontSize: 44 }}>{pub.glory! + pub.hidden!} {t('glory')}</p><p className="dim">{t(v.dragonDead ? 'dragonDead' : 'dragonWins')}</p><p className="dim">{t('waitAgain')}</p></div>; }
   else if (v.phase === 'scores') body = <><h2>{t('scores')}</h2><div className="lines">{[...v.players].sort((a, b) => b.glory! - a.glory!).map(p => <div key={p.id} className="line"><HeroPic c={p.char!} k={1.4} /><span className={'n' + (p.id === me.id ? ' gold' : '')}>{p.name}</span><b>{p.glory}</b></div>)}</div>{me.loyalty === 'servant' && <Secret key={key} label={t('loyalty')} show={t('secretShow')} hide={t('secretHide')} open={peek}>{t('secretGlory', { n: me.hidden })}</Secret>}<p className="dim">{t('nextLeader')}</p><ReadyBtn /></>;
-  else if (v.phase === 'intro') body = <Look><p className="gold">{floorName(l, th)}</p>{lead && <p>{t('youLead')}</p>}</Look>;
-  else if (v.phase === 'reveal' || v.phase === 'bossReveal') { const s = secs(v, now()), mine = steps(v).filter(x => s >= x.at && [x.ev.who, x.ev.to, x.ev.by].includes(me.id) && !['open', 'did'].includes(x.ev.k)).slice(-4); body = <Look>{mine.map((x, i) => <p key={i} className={x.ev.k === 'hit' || x.ev.k === 'death' ? '' : 'gold'}>{evText(l, x.ev, name)}</p>)}</Look>; }
-  else if (v.phase === 'bossIntro') body = <Look><p className="gold">{bossName(l, v.boss!.kind)}</p><p>{bossText(l, v.boss!.kind)}</p></Look>;
+  else if (v.phase === 'intro') body = look(<><p className="gold">{floorName(l, th)}</p>{lead && <p>{t('youLead')}</p>}</>);
+  else if (v.phase === 'reveal' || v.phase === 'bossReveal') { const s = secs(v, now()), mine = steps(v).filter(x => s >= x.at && [x.ev.who, x.ev.to, x.ev.by].includes(me.id) && !['open', 'did'].includes(x.ev.k)).slice(-4); body = look(<>{mine.map((x, i) => <p key={i} className={x.ev.k === 'hit' || x.ev.k === 'death' ? '' : 'gold'}>{evText(l, x.ev, name)}</p>)}</>); }
+  else if (v.phase === 'bossIntro') body = look(<><p className="gold">{bossName(l, v.boss!.kind)}</p><p>{bossText(l, v.boss!.kind)}</p></>);
   else if (!st.alive) body = <div className="mid g"><HeroPic c={pub.char!} k={4} live={false} /><h2>{t('ghost')}</h2>{v.phase === 'act' || v.phase === 'bossPick' ? <><p>{t('ghostBet')}</p><div style={{ width: '100%' }}><People list={v.players.filter(p => p.alive)} on={me.bet} pick={to => go({ t: 'bet', to })} /></div></> : <p>{t(v.floor === v.floors - 1 ? 'ghostLast' : 'ghostWait')}</p>}</div>;
-  else if (v.phase === 'split') body = lead ? <Split v={v} l={l} go={go} /> : <Look><p>{t('leaderPicks', { p: leadName })}</p></Look>;
+  else if (v.phase === 'split') body = lead ? <Split v={v} l={l} go={go} /> : look(<><p>{t('leaderPicks', { p: leadName })}</p></>);
   else if (v.phase === 'clues' || v.phase === 'talk') {
     const talk = v.phase === 'talk', inc = me.offers.filter(o => o.to === me.id), out = me.offers.find(o => o.from === me.id);
     const servant = me.sight && me.sight.map(x => (me.sight!.length > 1 ? `${t('path')} ${x.group}\n` : '') + x.doors.map((r, i) => `${t('door')} ${i + 1}: ${roomName(l, r)}`).join('\n')).join('\n');
     body = <>
       <div><h2>{placeName(l, th, g!.loc)}</h2><p className="dim">{talk ? t('talkHint') : t('keepSecret')}</p></div>
-      <Secret key={key.replace(/^\w+/, '')} label={t(me.sight ? 'clue' : 'clue')} show={t('secretShow')} hide={t('secretHide')} open={peek}>{servant ?? (me.clue && clueText(l, me.clue))}</Secret>
+      <Secret key={key.replace(/^\w+/, '')} label={t('clue')} show={t('secretShow')} hide={t('secretHide')} open={peek}>{me.clue && <><span className="piece"><Sprite px={markSprite(me.clue.mark)} k={6} title="?" /><span>{t('youSaw', { d: me.clue.door + 1 })}</span></span><span className="piece"><Sprite px={markSprite(me.clue.about, '#8fdcf2', '#2a5a7a')} k={6} title="?" /><span><span className="dim small">{t('youKnow')}</span><br />{factText(l, me.clue.fact)}</span></span></>}{servant && <span className="small" style={{ display: 'block', marginTop: 10 }}>{t('sees')}{'\n'}{servant}</span>}</Secret>
       {me.notes.map((n, i) => <p key={i} className="gold">{noteText(l, n, name)}</p>)}
       {inc.map(o => <div key={o.id} className="panel col"><p>{o.status === 'yes' ? t('promised', { n: o.amt, d: o.door + 1 }) : t('offerIn', { p: name(o.from), n: o.amt, d: o.door + 1 })}</p>{o.status === 'open' && <div className="row"><button className="b go" onClick={() => go({ t: 'answer', id: o.id, yes: true })}>{t('accept')}</button><button className="b" onClick={() => go({ t: 'answer', id: o.id, yes: false })}>{t('decline')}</button></div>}</div>)}
       {talk && pub.char === 'scout' && me.uses > 0 && <div className="panel col"><b>{t('peekAsk')} <span className="dim small">{t('usesLeft', { n: me.uses })}</span></b><div className="row">{Array.from({ length: g!.doors }, (_, i) => <button key={i} className="b" onClick={() => go({ t: 'peek', door: i })}>{i + 1}</button>)}</div></div>}
       {talk && pub.char === 'merchant' && (out ? <p className="gold">{t(out.status === 'yes' ? 'offerYes' : out.status === 'no' ? 'offerNo' : 'offerWait', { p: name(out.to) })}</p> : pub.gold < 1 ? <p className="dim">{t('noGold')}</p> : <Offer key={key} v={v} l={l} doors={g!.doors} mates={mates} gold={pub.gold} go={go} People={People} />)}
-      {talk && v.hasBots && me.said < 2 && <Say key={me.said} l={l} doors={g!.doors} go={go} />}
+      {talk && v.hasBots && me.said < 3 && <Say key={me.said} l={l} doors={g!.doors} go={go} />}
       <ReadyBtn />
     </>;
   }
@@ -68,7 +70,7 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
     <Doors on={me.vote} pick={d => go({ t: 'vote', door: d })} />
     {me.vote !== null && <p className="dim">{t('voted', { d: me.vote + 1 })}</p>}
     {pub.char === 'bard' && me.vote === null && me.uses > 0 && (w ? <p className="dim">{t('bardWait', { p: name(w) })}</p> : <div className="panel col"><b>{t('bardAsk')}</b><People list={mates} on={null} pick={to => go({ t: 'bard', to })} /></div>)}</>; }
-  else if (v.phase === 'tie') body = lead && g!.tied.length ? <><h2>{t('tieAsk')}</h2><Doors on={null} only={g!.tied} pick={d => go({ t: 'tie', door: d })} /></> : <Look><p>{t('tieWait', { p: leadName })}</p></Look>;
+  else if (v.phase === 'tie') body = lead && g!.tied.length ? <><h2>{t('tieAsk')}</h2><Doors on={null} only={g!.tied} pick={d => go({ t: 'tie', door: d })} /></> : look(<><p>{t('tieWait', { p: leadName })}</p></>);
   else if (v.phase === 'act') {
     const c = pub.char!, rob = (p: PubPlayer) => Math.round(100 * (p.gold > pub.gold ? CFG.thief.richer : CFG.thief.poorer));
     const heal = [pub, ...mates], tog = (id: string) => go({ t: 'target', to: me.target === id ? null : id });
@@ -82,11 +84,11 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
       {!lead && (c === 'merchant' || c === 'bard' || ((c === 'healer' || c === 'thief') && me.uses < 1)) && <p className="dim">{t('noAct')}</p>}
       <ReadyBtn label={t('done')} /></>;
   }
-  else if (v.phase === 'monster') body = g?.room === 'monster' && me.zone !== null ? <Swing key={key} v={v} go={go} t={t} now={now} /> : <Look><p>{t('otherFight')}</p></Look>;
-  else if (v.phase === 'camp') body = lead ? <><h2>{t('campAsk')}</h2><div className="opts"><button className="b opt" onClick={() => go({ t: 'camp', pick: 'hearts' })}><Sprite px={Icon.heart} k={4} /><b>{t('campHearts')}</b></button><button className="b opt" onClick={() => go({ t: 'camp', pick: 'gold' })}><Sprite px={Icon.coin} k={4} /><b>{t('campGold')}</b></button></div></> : <Look><p>{t('leaderPicks', { p: leadName })}</p></Look>;
+  else if (v.phase === 'monster') body = g?.room === 'monster' ? <><Scene v={v} now={now} mine={me.id} /><div><h2>{t('fightAsk')}</h2><p className="dim">{t('fightNeed', { n: g.need })}</p></div><div className="opts"><button className={'b opt' + (me.fight === true ? ' on' : '')} onClick={() => go({ t: 'fight', yes: true })}><b>{t('fight')}</b><small>{t('fightT', { n: CFG.monster.purse })}</small></button><button className={'b opt' + (me.fight === false ? ' on' : '')} onClick={() => go({ t: 'fight', yes: false })}><b>{t('hide')}</b><small>{t('hideT')}</small></button></div>{me.fight !== null && <p className="dim">{t('chosen')}</p>}</> : look(<><p>{t('otherFight')}</p></>);
+  else if (v.phase === 'camp') body = lead ? <><h2>{t('campAsk')}</h2><div className="opts"><button className="b opt" onClick={() => go({ t: 'camp', pick: 'hearts' })}><Sprite px={Icon.heart} k={4} /><b>{t('campHearts')}</b></button><button className="b opt" onClick={() => go({ t: 'camp', pick: 'gold' })}><Sprite px={Icon.coin} k={4} /><b>{t('campGold')}</b></button></div></> : look(<><p>{t('leaderPicks', { p: leadName })}</p></>);
   else if (v.phase === 'bossPick') body = <><div><h2>{bossName(l, v.boss!.kind)}</h2><p className="dim">{bossText(l, v.boss!.kind)}</p><p>{t('bossAsk', { n: v.boss!.round, m: CFG.boss.rounds })}</p></div><div className="opts">{(['strike', 'strong', 'guard', 'loot'] as const).map(a => <button key={a} className={'b opt' + (me.boss === a ? ' on' : '')} disabled={a === 'strong' && pub.gold < CFG.gold.strongStrike} onClick={() => go({ t: 'boss', act: a })}><b>{t(a)}</b><small>{t((a + 'T') as 'strikeT')}</small></button>)}</div>{me.boss && <p className="dim">{t('chosen')}</p>}</>;
-  else if (v.phase === 'spoils') body = lead ? <Spoils v={v} go={go} t={t} /> : <Look><p>{t('leaderPicks', { p: leadName })}</p></Look>;
-  else if (v.phase === 'bank') body = me.bank ? <Look><p>{t('readyDone')}</p></Look> : <Bank key={key} pub={pub} go={go} t={t} />;
+  else if (v.phase === 'spoils') body = lead ? <Spoils v={v} go={go} t={t} /> : look(<><p>{t('leaderPicks', { p: leadName })}</p></>);
+  else if (v.phase === 'bank') body = me.bank ? look(<><p>{t('readyDone')}</p></>) : <Bank key={key} pub={pub} go={go} t={t} />;
 
   return <div className={'phone' + (page ? ' page' : '')} lang={l === 'pt' ? 'pt-PT' : l}>
     <div className="top">{pub.char && <HeroPic c={pub.char} k={1.7} live={st.alive} />}<div className="who"><b>{pub.name}{lead && <span className="gold"> · {t('leader')}</span>}</b>{v.phase !== 'lobby' && <span className="row" style={{ gap: 12 }}><Hearts n={st.hearts} /><Gold n={st.gold} /></span>}</div>{v.phase !== 'lobby' && v.phase !== 'finale' && <div style={{ textAlign: 'right', lineHeight: 1 }}><b style={{ fontSize: 30 }}>{me.glory}</b><span className="dim small">{t('glory')}</span></div>}</div>
@@ -110,14 +112,9 @@ function Offer({ l, doors, mates, gold, go, People }: { v: View; l: View['lang']
   return <div className="panel col"><b>{t('offerAsk')}</b>{People({ list: mates, on: to, pick: setTo })}<div className="row"><span className="dim">{t('door')}</span>{Array.from({ length: doors }, (_, i) => <button key={i} className={'b sm' + (d === i ? ' on' : '')} onClick={() => setD(i)}>{i + 1}</button>)}</div><div className="step"><button className="b" aria-label="-" disabled={amt <= 1} onClick={() => setAmt(amt - 1)}>−</button><output className="gold">{amt}</output><button className="b" aria-label="+" disabled={amt >= mx} onClick={() => setAmt(amt + 1)}>+</button><button className="b go sp" disabled={!to} onClick={() => to && go({ t: 'offer', to, amt, door: d })}>{t('offerSend', { n: amt })}</button></div></div>;
 }
 function Say({ l, doors, go }: { l: View['lang']; doors: number; go: Go }) {
-  const t = tr(l), [open, set] = useState(false), [d, setD] = useState(0), [s, setS] = useState<Sign | null>(null);
+  const t = tr(l), [open, set] = useState(false), [d, setD] = useState(0), [s, setS] = useState<Fact | null>(null);
   if (!open) return <button className="b ghosty" onClick={() => set(true)}>{t('sayAsk')}</button>;
-  return <div className="panel col"><div><b>{t('sayAsk')}</b><p className="dim small">{t('sayHint')}</p></div><div className="row"><span className="dim">{t('door')}</span>{Array.from({ length: doors }, (_, i) => <button key={i} className={'b sm' + (d === i ? ' on' : '')} onClick={() => setD(i)}>{i + 1}</button>)}</div><div className="opts" style={{ gridTemplateColumns: '1fr 1fr', gap: 4 }}>{ALL_SIGNS.map(x => <button key={x} className={'b sm' + (s === x ? ' on' : '')} onClick={() => setS(x)}>{signShort(l, x)}</button>)}</div><button className="b go" disabled={!s} onClick={() => s && go({ t: 'say', door: d, sign: s })}>{t('say')}</button></div>;
-}
-function Swing({ v, go, t, now }: { v: View; go: Go; t: Tt; now: () => number }) {
-  const me = v.me!, ref = useRef<HTMLDivElement>(null), pos = useRef(0), [hit, setHit] = useState<number | null>(null), swung = me.swung !== null || hit !== null;
-  useEffect(() => { let r = 0; const f = () => { if (!swung) { const x = ((now() - v.start) / 1000) * 0.62 % 2; pos.current = 100 * (x > 1 ? 2 - x : x); if (ref.current) ref.current.style.left = pos.current + '%'; } r = requestAnimationFrame(f); }; f(); return () => cancelAnimationFrame(r); }, [swung, v.start, now]);
-  return <div className="mid" style={{ width: '100%' }}><h2>{t('t_monster')}</h2><p className="dim">{t('swingHint')}</p><div className="meter wide"><div className="z" style={{ left: me.zone + '%', width: CFG.monster.zoneWidth + '%' }} /><div className="m" ref={ref} /></div>{me.swung !== null ? <p className="gold" style={{ fontSize: 36 }}>{t(me.swung ? 'swingHit' : 'swingMiss')}</p> : <button className="b go wide" style={{ minHeight: 120, fontSize: 32 }} disabled={swung} onPointerDown={() => { setHit(pos.current); go({ t: 'swing', pos: pos.current }); }}>{t('swing')}</button>}</div>;
+  return <div className="panel col"><div><b>{t('sayAsk')}</b><p className="dim small">{t('sayHint')}</p></div><div className="row"><span className="dim">{t('door')}</span>{Array.from({ length: doors }, (_, i) => <button key={i} className={'b sm' + (d === i ? ' on' : '')} onClick={() => setD(i)}>{i + 1}</button>)}</div><div className="opts" style={{ gridTemplateColumns: '1fr 1fr', gap: 4 }}>{ALL_FACTS.map(x => <button key={x} className={'b sm' + (s === x ? ' on' : '')} onClick={() => setS(x)}>{factShort(l, x)}</button>)}</div><button className="b go" disabled={!s} onClick={() => s && go({ t: 'say', door: d, fact: s })}>{t('say')}</button></div>;
 }
 function Stepper({ n, set, min, max }: { n: number; set: (n: number) => void; min: number; max: number }) { return <span className="step"><button className="b sm" aria-label="-" disabled={n <= min} onClick={() => set(n - 1)}>−</button><output>{n}</output><button className="b sm" aria-label="+" disabled={n >= max} onClick={() => set(n + 1)}>+</button></span>; }
 function Spoils({ v, go, t }: { v: View; go: Go; t: Tt }) {

@@ -28,12 +28,18 @@ To play online locally without Supabase, run `npm run fn:dev` and start Next wit
 
 - `src/engine`: the rules, as pure functions. `config.ts` holds every number. `view.ts` decides what each device may see. `bots.ts` plays empty seats.
 - `src/art`: the pixel art, drawn in code into a 320x180 buffer.
+- `src/art/marks.ts`: the carved marks used as clues. Add them in look-alike pairs.
+- `src/ui/music.ts`: the music, as note lists played live. No audio files.
 - `src/i18n`: all text.
 - `src/ui`: TV, phone, lab and home screens.
 - `server`: the online game function, bundled into `supabase/functions/game`. It holds the state, runs the rules and returns one private view per device.
 - `supabase/migrations`: one table that only the server function can read.
 
 Browsers never read the database. Realtime carries only a version number, and each device then asks for its own view.
+
+## How clues work
+
+Each door has a carved mark. Every player sees one mark on one door, and knows what a different mark means. No player's two pieces fit together, and marks mean something new at every stop, so the party has to describe them out loud.
 
 ## Changing the rules
 
