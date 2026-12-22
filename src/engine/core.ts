@@ -8,6 +8,7 @@ export const ROOMS = Object.keys(FACTS) as Room[];
 export const ALL_FACTS: Fact[] = ['gold', 'nogold', 'blood', 'safe'];
 export const CHARS: Char[] = ['knight', 'healer', 'thief', 'scout', 'merchant', 'bard'];
 export const SAFE: Room[] = ['treasure', 'shrine', 'empty'];
+export const LANG_IDS: Lang[] = ['en', 'pt', 'es', 'it'];
 const BOTS = ['Tomé', 'Inês', 'Lola', 'Rui', 'Nuria', 'Beppo', 'Olga', 'Kit', 'Zé', 'Marta'];
 
 export class Rule extends Error {}
@@ -397,7 +398,7 @@ function hostIntent(s: State, i: Intent, now: number) {
       s.players.forEach(p => (p.hearts = CFG.hearts.start));
       return enter(s, 'roles', now);
     case 'floors': if (s.phase !== 'lobby' || ![1, 2, 3].includes(i.n)) no('phase'); s.floors = i.n; s.floorsSet = true; return;
-    case 'hostLang': if (!['en', 'pt', 'es'].includes(i.lang)) no('bad'); s.hostLang = i.lang; return;
+    case 'hostLang': if (!LANG_IDS.includes(i.lang)) no('bad'); s.hostLang = i.lang; return;
     case 'addBot': {
       const used = s.players.map(p => p.name); const id = 'b' + s.seq++;
       return addPlayer(s, id, pick(s, BOTS.filter(b => !used.includes(b))), s.hostLang, true);
@@ -426,7 +427,7 @@ export function playerIntent(s: State, id: string, i: Intent) {
   const door = (d: number) => { if (!g || !Number.isInteger(d) || !g.doors[d]) no('door'); };
   switch (i.t) {
     case 'char': need('lobby'); if (!CHARS.includes(i.char) || !charFree(s, id, i.char)) no('taken'); p.char = i.char; return;
-    case 'lang': if (!['en', 'pt', 'es'].includes(i.lang)) no('bad'); p.lang = i.lang; return;
+    case 'lang': if (!LANG_IDS.includes(i.lang)) no('bad'); p.lang = i.lang; return;
     case 'ready': need('roles', 'clues', 'talk', 'act', 'scores'); if (!s.ready.includes(id)) s.ready.push(id); return;
     case 'vote': need('vote'); alive(); door(i.door); g!.votes[id] = i.door; bardNotes(s, g!); return;
     case 'tie': need('tie'); lead(); if (!g?.tied.includes(i.door)) no('door'); s.tiePick = i.door; return;

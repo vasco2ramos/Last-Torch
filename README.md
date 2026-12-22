@@ -1,6 +1,6 @@
 # Last Torch
 
-A dungeon party game for 4 to 8 people, in English, Portuguese and Spanish. One big screen, a phone each. You climb a mountain to kill a dragon, and someone in the party secretly serves it.
+A dungeon party game for 4 to 8 people, in English, Portuguese, Spanish and Italian. One big screen, a phone each. You climb a mountain to kill a dragon, and someone in the party secretly serves it.
 
 ## Play
 

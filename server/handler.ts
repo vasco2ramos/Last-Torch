@@ -1,9 +1,9 @@
-import { createGame, addPlayer, play, tick, viewFor, Rule, type State, type Intent, type Lang } from '../src/engine';
+import { createGame, addPlayer, play, tick, viewFor, Rule, LANG_IDS, type State, type Intent, type Lang } from '../src/engine';
 export type Row = { code: string; v: number; state: State; tokens: Record<string, string> };
 export type Store = { get(code: string): Promise<Row | null>; insert(r: Row): Promise<boolean>; swap(r: Row, oldV: number): Promise<boolean>; ping(code: string, v: number): Promise<void> };
 export type Req = { op: 'create' | 'join' | 'sync' | 'do'; code?: string; token?: string; name?: string; lang?: Lang; intent?: Intent };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
-const lang = (l: unknown): Lang => (l === 'pt' || l === 'es' ? l : 'en');
+const lang = (l: unknown): Lang => (LANG_IDS.includes(l as Lang) ? (l as Lang) : 'en');
 const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 
 export async function handle(db: Store, q: Req, clock = Date.now): Promise<Record<string, unknown>> {

@@ -208,6 +208,7 @@ var FACTS = { treasure: ["gold", "safe"], trapped: ["gold", "blood"], trap: ["no
 var ROOMS = Object.keys(FACTS);
 var ALL_FACTS = ["gold", "nogold", "blood", "safe"];
 var CHARS = ["knight", "healer", "thief", "scout", "merchant", "bard"];
+var LANG_IDS = ["en", "pt", "es", "it"];
 var BOTS = ["Tom\xE9", "In\xEAs", "Lola", "Rui", "Nuria", "Beppo", "Olga", "Kit", "Z\xE9", "Marta"];
 var Rule = class extends Error {
 };
@@ -871,7 +872,7 @@ function hostIntent(s, i, now) {
       s.floorsSet = true;
       return;
     case "hostLang":
-      if (!["en", "pt", "es"].includes(i.lang)) no("bad");
+      if (!LANG_IDS.includes(i.lang)) no("bad");
       s.hostLang = i.lang;
       return;
     case "addBot": {
@@ -950,7 +951,7 @@ function playerIntent(s, id, i) {
       p.char = i.char;
       return;
     case "lang":
-      if (!["en", "pt", "es"].includes(i.lang)) no("bad");
+      if (!LANG_IDS.includes(i.lang)) no("bad");
       p.lang = i.lang;
       return;
     case "ready":
@@ -1227,7 +1228,7 @@ function viewFor(s, viewer, now) {
 
 // server/handler.ts
 var LETTERS = "BCDFGHJKLMNPQRSTVWXZ";
-var lang = (l) => l === "pt" || l === "es" ? l : "en";
+var lang = (l) => LANG_IDS.includes(l) ? l : "en";
 var rand = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
 async function handle(db, q, clock = Date.now) {
   if (q.op === "create") {

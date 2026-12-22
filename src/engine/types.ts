@@ -8,7 +8,7 @@ export type Loyalty = 'hero' | 'servant';
 export type Theme = 'road' | 'halls' | 'lair';
 export type BossKind = 'gatekeeper' | 'golem' | 'dragon';
 export type BossAct = 'strike' | 'strong' | 'guard' | 'loot';
-export type Lang = 'en' | 'pt' | 'es';
+export type Lang = 'en' | 'pt' | 'es' | 'it';
 export type Phase = 'lobby' | 'roles' | 'intro' | 'split' | 'clues' | 'talk' | 'vote' | 'tie' | 'act' | 'monster' | 'reveal'
   | 'camp' | 'bossIntro' | 'bossPick' | 'bossReveal' | 'spoils' | 'bank' | 'scores' | 'finale';
 // Two pieces that never fit each other: a mark on one door, and what a different mark means.

@@ -18,7 +18,7 @@ export function Lab() {
   const [lang, setLang] = useState<Lang>('en'), [n, setN] = useState(5), [fl, setFl] = useState(2), [seats, setSeats] = useState<Seat>('bot'), [speed, setSpeed] = useState(1), [who, setWho] = useState('p1'), [peek, setPeek] = useState(false), [force, setForce] = useState<Room | ''>(''), [note, setNote] = useState(''), [, bump] = useState(0);
   const s = useRef<State | null>(null), now = useCallback(() => Date.now(), []);
   const boot = useCallback((L: Lang, count: number, floors: number, sp: number, solo: Seat) => {
-    const g = createGame((Date.now() ^ (Math.random() * 1e9)) | 0, L); g.speed = sp; const you = { en: 'You', pt: 'Tu', es: 'Tú' }[L];
+    const g = createGame((Date.now() ^ (Math.random() * 1e9)) | 0, L); g.speed = sp; const you = { en: 'You', pt: 'Tu', es: 'Tú', it: 'Tu' }[L];
     if (solo === 'bot') { addPlayer(g, 'p1', you, L); for (let i = 1; i < count; i++) play(g, 'host', { t: 'addBot' }, now()); } else for (let i = 1; i <= count; i++) addPlayer(g, 'p' + i, i === 1 ? you : 'P' + i, L);
     play(g, 'host', { t: 'floors', n: floors }, now()); s.current = g; setWho('p1'); bump(x => x + 1);
   }, [now]);

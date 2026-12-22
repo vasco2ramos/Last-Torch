@@ -68,5 +68,5 @@ describe('server', () => {
     const bad = (await handle(db, { op: 'do', code: h.code, token: js[1].token, intent: { t: 'paths' } as any })) as any; expect(bad.error).toBeTruthy(); expect(bad.view.phase).toBe('roles');
   });
 });
-describe('texts', () => { it('has every line in three languages with the same blanks', () => { for (const [k, v] of Object.entries(ALL)) { expect(v.length, k).toBe(3); const b = v.map(x => (x.match(/\{\w+\}/g) ?? []).sort().join()); expect(new Set(b).size, k).toBe(1); } }); });
+describe('texts', () => { it('has every line in four languages with the same blanks', () => { for (const [k, v] of Object.entries(ALL)) { expect(v.length, k).toBe(4); const b = v.map(x => (x.match(/\{\w+\}/g) ?? []).sort().join()); expect(new Set(b).size, k).toBe(1); } }); });
 
