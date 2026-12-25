@@ -3,24 +3,28 @@ export const CFG = {
   players: { min: 4, max: 8, twoServantsFrom: 7 },
   hearts: { start: 3, max: 4, revive: 2, price: 3 },
   gold: { treasure: 2, vanguardBonus: 2, campGold: 2, loot: 2, strongStrike: 2 },
-  goalCap: 6,
-  knight: { perHeart: 5 },
+  goalCap: 8,
+  knight: { perHeart: 6 },
   healer: { uses: 2, perHeart: 3 },
-  thief: { uses: 2, max: 3, richer: 0.75, poorer: 0.45, perRob: 2 },
-  scout: { uses: 1, perGuess: 2 },
-  merchant: { purse: 2, perDeal: 3, maxOffer: 5 },
-  bard: { uses: 1, perRoom: 2 },
+  thief: { uses: 2, max: 2, richer: 0.75, poorer: 0.45, perRob: 1 },
+  scout: { uses: 2, perGuess: 2 },
+  merchant: { purse: 4, perDeal: 4, maxOffer: 5 },
+  bard: { perRoom: 2 },
+  // One fight power per character per floor, for a monster room or a boss round.
+  power: { glory: 2, scoutHit: 3, thiefGold: 2, bribe: 2, bardGold: 1, healed: 2 },
   ghostBet: 1,
   servant: { perHeart: 1, capPerFloor: 2, dragonAlive: 2 },
   hero: { dragonDead: 3 },
-  boss: { rounds: 3, hpPerPlayer: 2, dragonHpPerPlayer: 3, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
+  boss: { rounds: 3, hpPerPlayer: 3, dragonHpPerPlayer: 4, fewer: 4, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
   spoils: { perPlayer: 2, maxEach: 4 },
   monster: { needShare: 0.5, allFight: 2, loneSneak: 4, fighter: 1 },
   stops: 4,
+  doors: { many: 4, few: 3 }, // Three once fewer than 4 players are alive.
+  relaxed: 2, // The host's relaxed pace multiplies every thinking phase by this.
   // Seconds per phase, and the shortest a phase can last when everyone is done early.
   time: {
-    roles: [60, 4], intro: [8, 8], fork: [40, 4], clues: [25, 5], talk: [90, 5], vote: [30, 4], tie: [20, 4],
-    act: [40, 4], monster: [30, 5], reveal: [13, 13], camp: [25, 5], bossIntro: [6, 6], bossPick: [40, 5],
-    bossReveal: [10, 10], spoils: [45, 5], bank: [40, 5], scores: [25, 7], finale: [0, 0], lobby: [0, 0],
+    roles: [40, 4], fork: [20, 4], clues: [12, 5], talk: [45, 5], vote: [15, 4], tie: [10, 3],
+    act: [20, 3], monster: [15, 4], camp: [15, 4], bossPick: [20, 4],
+    spoils: [30, 4], bank: [25, 4], scores: [15, 6], finale: [0, 0], lobby: [0, 0],
   } as Record<string, [number, number]>,
 };

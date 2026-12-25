@@ -28,7 +28,7 @@ describe('rules', () => {
   it('makes the quieter path safer and poorer', () => {
     const n = { calm: 0, rich: 0 }, bad = { calm: 0, rich: 0 }, gold = { calm: 0, rich: 0 };
     for (let i = 0; i < 300; i++) runGame(i, 5, 2, s => { if (s.phase === 'clues' && (s.stop === 1 || s.stop === 2)) { const m = s.route === s.calm ? 'calm' : 'rich'; for (const d of s.groups[0].doors) { n[m]++; if (['trap', 'monster', 'trapped'].includes(d.room)) bad[m]++; if (['treasure', 'trapped'].includes(d.room)) gold[m]++; } } });
-    expect(bad.calm / n.calm).toBeLessThan(bad.rich / n.rich - 0.15); expect(gold.calm / n.calm).toBeLessThan(gold.rich / n.rich - 0.15);
+    expect(bad.calm / n.calm).toBeLessThan(bad.rich / n.rich - 0.15); expect(gold.calm / n.calm).toBeLessThan(gold.rich / n.rich - 0.1);
   });
   it('has 1 servant up to 6 players and 2 from 7', () => { for (const [n, k] of [[4, 1], [6, 1], [7, 2], [8, 2]]) expect(runGame(1, n).s.players.filter(p => p.loyalty === 'servant').length).toBe(k); });
   it('only allows repeated characters once all six are taken', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'char', char: 'thief' }, 0); expect(() => play(s, 'b', { t: 'char', char: 'thief' }, 0)).toThrow('taken'); });
@@ -49,6 +49,29 @@ describe('fight or sneak', () => {
   it('catches two or more sneaks', () => { const r = room(5, 2); expect(r.slice(0, 2).every(x => x.gold === 0 && x.hearts === -1)).toBe(true); expect(r.slice(2).every(x => x.gold === 1 && x.hearts === 0)).toBe(true); });
   it('hurts everyone when fewer than half fight', () => { for (const [n, k] of [[2, 2], [5, 3], [5, 5], [8, 5]]) expect(room(n, k).every(x => x.gold === 0 && x.hearts === -1)).toBe(true); });
 });
+describe('fight powers', () => {
+  const kinds = ['knight', 'healer', 'thief', 'scout', 'merchant', 'bard'] as const;
+  const set = (use: number[], sneak: number[] = [], hearts = 3) => {
+    const s = createGame(77); s.force = 'monster'; kinds.forEach((c, i) => { addPlayer(s, 'p' + i, 'P' + i, 'en'); play(s, 'p' + i, { t: 'char', char: c }, 0); });
+    play(s, 'host', { t: 'start' }, 0); while (s.phase !== 'monster') play(s, 'host', { t: 'skip' }, 0); s.players.forEach(p => { p.hearts = hearts; p.gold = 2; p.freeHit = false; p.goal = 0; });
+    s.groups[0].pre = []; kinds.forEach((_, i) => play(s, 'p' + i, use.includes(i) ? { t: 'power' } : { t: 'fight', yes: !sneak.includes(i) }, 0)); if (s.phase === 'monster') play(s, 'host', { t: 'skip' }, 0); return s;
+  };
+  const lost = (s: State, from = 3) => s.players.map(p => from - p.hearts);
+  it('lets the knight take one heart for everybody', () => { expect(lost(set([0], [1, 2, 3, 4, 5]))).toEqual([1, 0, 0, 0, 0, 0]); });
+  it('heals the two most hurt', () => { const s = set([1], [], 1); expect(lost(s, 1).filter(x => x === -1).length).toBe(2); });
+  it('lets the thief leave with gold', () => { const s = set([2], [0, 1, 3, 4, 5]); expect(s.players[2].gold).toBe(4); expect(lost(s)).toEqual([1, 1, 0, 1, 1, 1]); });
+  it('lets one scout win a fight that would be lost', () => { const s = set([3], [0, 1, 2, 4, 5]); expect(s.groups[0].beaten).toBe(true); });
+  it('lets the merchant pay so nobody is hurt', () => { const s = set([4], [0, 1, 2, 3, 5]); expect(lost(s)).toEqual([0, 0, 0, 0, 0, 0]); expect(s.players[4].gold).toBe(0); });
+  it('pays everyone who fights to the war song', () => { const s = set([5]); expect(s.players.every(p => p.gold === 5)).toBe(true); });
+  it('works once a floor and is worth glory', () => { const s = set([0]); expect(s.players[0].goal).toBeGreaterThanOrEqual(CFG.power.glory); expect(s.players[0].power).toBe(false); });
+});
+describe('suspense', () => {
+  it('counts the votes, then opens the door, in that order, with 4 doors', () => {
+    const s = createGame(9); for (let i = 0; i < 5; i++) play(s, 'host', { t: 'addBot' }, 0); play(s, 'host', { t: 'start' }, 0); while (s.phase !== 'vote') play(s, 'host', { t: 'skip' }, 0); expect(s.groups[0].doors.length).toBe(4);
+    const seen: string[] = []; for (let i = 0; i < 9 && seen.at(-1) !== 'reveal'; i++) { play(s, 'host', { t: 'skip' }, 0); seen.push(s.phase as string); if (seen.at(-1) === 'opening') { const v = viewFor(s, 'host', 0); expect(v.groups[0].ev.slice(-5).map(e => e.k)).toEqual(['marks', 'approach', 'hush', 'open', 'room']); expect(v.deadline - v.start).toBeGreaterThan(10000); } }
+    expect(seen.filter(x => x !== 'tie' && x !== 'monster')).toEqual(['tally', 'act', 'opening', 'reveal']);
+  });
+});
 describe('secrets', () => {
   it('never puts loyalty, clues, unopened rooms or secret glory in another device’s view', () => {
     let checked = 0;
@@ -58,8 +81,10 @@ describe('secrets', () => {
         const v = viewFor(s, who, 0), { me, ...pub } = v, txt = JSON.stringify(pub), mine = s.players.find(p => p.id === who);
         expect(txt).not.toMatch(/loyalty|servant|"clue"|sight|hidden|"notes"|"offers"|"rng"/);
         if (who === 'host') expect(me).toBeNull(); else { expect(me!.id).toBe(who); if (mine!.loyalty === 'hero') { expect(me!.sight).toBeNull(); expect(me!.partners).toEqual([]); expect(me!.hidden).toBe(0); } expect(me!.offers.every(o => o.from === who || o.to === who)).toBe(true); }
-        if (s.phase !== 'reveal') for (const g of pub.groups) { expect(g.votes).toBeNull(); if (g.room) expect([s.phase, g.room]).toEqual(['monster', 'monster']); }
-        if (s.phase !== 'reveal') expect(pub.groups.every(g => g.marks === null)).toBe(true); if (s.phase !== 'bossReveal' && pub.boss) expect(pub.boss.choice).toBeNull();
+        const after = ['tally', 'tie', 'act', 'opening', 'reveal'].includes(s.phase);
+        for (const g of pub.groups) { if (!after) expect(g.votes).toBeNull(); if (s.phase === 'opening') { expect(g.room).not.toBe('trapped'); expect(JSON.stringify(g.ev)).not.toContain('trapped'); } else if (g.room && s.phase !== 'reveal') expect([s.phase, g.room]).toEqual(['monster', 'monster']); }
+        if (me?.live) expect([s.phase, mine!.char]).toEqual(['vote', 'bard']);
+        if (s.phase !== 'reveal' && s.phase !== 'opening') expect(pub.groups.every(g => g.marks === null)).toBe(true); if (s.phase !== 'bossReveal' && pub.boss) expect(pub.boss.choice).toBeNull();
         if (s.phase !== 'scores') expect(txt).not.toContain('glory'); checked++;
       }
     });

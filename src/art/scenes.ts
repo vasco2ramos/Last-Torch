@@ -2,7 +2,7 @@ import { Px, W, H, hex, ramp, bayer, noise, type Light } from './px';
 import { hero, HW, HH, chestSprite, crownSprite, heartSprite, coinSprite, torchSprite, type Pose } from './heroes';
 import { boss, monster } from './beasts';
 import { markSprite } from './marks';
-import { secs, left, timeline, shown, type Step } from './timeline';
+import { secs, left, timeline, shown, tally, type Step } from './timeline';
 import type { View, PubGroup, PubPlayer } from '../engine/view';
 import type { Theme, Ev } from '../engine/types';
 
@@ -64,13 +64,14 @@ const sconce = (p: Px, x: number, y: number, t: number, i: number) => { p.rect(x
 function burst(p: Px, x: number, y: number, t: number, n: number, cs: number[], sp = 34, g = 60, seed = 0) {
   for (let i = 0; i < n; i++) { const a = noise(seed + i) * 6.28, v = sp * (0.4 + noise(seed + i * 5)), px = x + Math.cos(a) * v * t, py = y + Math.sin(a) * v * t * 0.8 + g * t * t - sp * 0.6 * t; if (t < 0.4 + noise(i + seed * 3) * 0.8) p.rect(px, py, noise(i) > 0.5 ? 2 : 1, noise(i) > 0.5 ? 2 : 1, cs[i % cs.length]); }
 }
-function door(p: Px, x: number, th: Theme, open: number, lit: boolean, t: number) {
+function door(p: Px, x: number, th: Theme, open: number, lit: boolean, t: number, dark = false) {
   const c = T[th], y = GROUND - 1, w = 30, h = 45;
   const arch = (g: number, col: number) => { p.disc(x, y - h + 15 + 0, w / 2 + g, 15 + g, col); p.rect(x - w / 2 - g, y - h + 15, w + g * 2, h - 15, col); };
   arch(6, K); arch(5, c.trim[1]); arch(4, c.trim[0]); arch(2, c.trim[1]); arch(0, K);
   if (th === 'halls') for (let i = 0; i < 7; i++) { const a = Math.PI + (i / 6) * Math.PI; p.rect(x + Math.cos(a) * 18 - 1, y - h + 15 + Math.sin(a) * 18 - 1, 2, 2, hex('#fff0b0')); }
   if (th === 'lair') for (let i = 0; i < 5; i++) { const q = x - 12 + i * 6; p.poly([q - 2.5, y - h + 3 + Math.abs(i - 2) * 3, q + 2.5, y - h + 3 + Math.abs(i - 2) * 3, q, y - h + 13 + Math.abs(i - 2) * 2], c.trim[0]); }
-  if (open > 0) { const g = open * (0.8 + 0.2 * Math.sin(t * 8)); for (let j = 0; j < h - 4; j++) for (let i = -13; i <= 13; i++) if (bayer(x + i, j) < g * (1 - j / h / 1.6) && (j > 12 || (i * i) / 169 + ((12 - j) * (12 - j)) / 169 <= 1)) p.set(x + i, y - h + 3 + j, hex(j % 3 ? '#ffb35a' : '#ffe2a0')); }
+  if (open > 0 && dark) { for (let j = 0; j < h - 1; j++) for (let i = -14; i <= 14; i++) if (j > 13 || (i * i) / 200 + ((14 - j) * (14 - j)) / 196 <= 1) p.set(x + i, y - h + 1 + j, K); if (open > 0.35 && Math.sin(t * 1.7) > -0.8) { p.rect(x - 4, y - 24, 2, 2, hex('#ffd25a')); p.rect(x + 2, y - 24, 2, 2, hex('#ffd25a')); } }
+  else if (open > 0) { const g = open * (0.8 + 0.2 * Math.sin(t * 8)); for (let j = 0; j < h - 4; j++) for (let i = -13; i <= 13; i++) if (bayer(x + i, j) < g * (1 - j / h / 1.6) && (j > 12 || (i * i) / 169 + ((12 - j) * (12 - j)) / 169 <= 1)) p.set(x + i, y - h + 3 + j, hex(j % 3 ? '#ffb35a' : '#ffe2a0')); }
   const slab = (dx: number, sx: number) => {
     for (let j = 0; j < h - 1; j++) for (let i = 0; i < 14; i++) {
       const u = dx < 0 ? -14 + i : 1 + i, dy = 14 - j; if (j < 14 && (u * u) / 200 + (dy * dy) / 196 > 1) continue;
@@ -82,7 +83,7 @@ function door(p: Px, x: number, th: Theme, open: number, lit: boolean, t: number
   if (lit) { arch(7, 0); }
   p.rect(x - w / 2 - 5, y, w + 11, 2, c.trim[1]);
 }
-type Ctx = { p: Px; v: View; now: number; t: number; s: number; tx: Txt[]; L: Light[]; lab: Labels; st: ReturnType<typeof shown> };
+type Ctx = { cam?: { x: number; y: number; k: number }; dark?: number; fade?: number; p: Px; v: View; now: number; t: number; s: number; tx: Txt[]; L: Light[]; lab: Labels; st: ReturnType<typeof shown> };
 type Pos = Record<string, { x: number; y: number; pose?: Pose; flip?: boolean; hide?: boolean }>;
 
 function party(c: Ctx, pos: Pos, o: { names?: boolean; hurt?: Record<string, number>; run?: boolean } = {}) {
@@ -103,38 +104,57 @@ const RC: Record<string, string> = { treasure: '#ffd25a', trapped: '#ff9a3c', tr
 export const ROOM_COLOR = RC;
 export const claimsAt = (v: View, s: number) => v.claims.filter((_, i) => s > 1 + i * 2.6);
 
+const ease = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
 function groupScene(c: Ctx, g: PubGroup) {
   const x0 = 0, w = W;
-  const { p, v, t, s, tx, L, lab } = c, th = v.themes[v.floor], reveal = v.phase === 'reveal', tl: Step[] = reveal ? timeline(g.ev, 11.6) : [];
-  const op = tl.find(x => x.ev.k === 'open'), fight = v.phase === 'monster' && g.room === 'monster'; const into = op ? s - op.at : fight ? 9 : -1, inn = into > op!?.len * 0.5 || fight || (reveal && g.room === 'monster');
-  p.clip(x0, x0 + w); const fx: Ev[] = [], cur = tl.filter(x => s >= x.at && s < x.at + x.len); cur.forEach(x => fx.push(x.ev)); const at = (k: string) => cur.find(x => x.ev.k === k);
-  const B = inn ? inside(th) : outside(th); for (let y = 0; y < H; y++) for (let x = x0; x < x0 + w; x++) p.d[y * W + x] = B.d[y * W + ((x + (x0 ? 40 : 0)) % W)];
+  const { p, v, t, s, tx, L, lab } = c, th = v.themes[v.floor], reveal = v.phase === 'reveal', entering = v.phase === 'opening', tl: Step[] = reveal || entering ? timeline(g.ev) : [];
+  const step = (k: string) => tl.find(x => x.ev.k === k), rm = step('room'), fight = v.phase === 'monster', inn = fight || reveal || (!!rm && s >= rm.at);
+  const cur = tl.filter(x => s >= x.at && s < x.at + x.len), at = (k: string) => cur.find(x => x.ev.k === k);
+  p.copy(inn ? inside(th) : outside(th));
   const hurt: Record<string, number> = {}; cur.forEach(x => { if (x.ev.k === 'hit') hurt[x.ev.who!] = s - x.at; });
   if (!inn) {
-    const dx = doorX(g.doors, x0 + (24), w - (48)), opening = op && s >= op.at ? Math.min(1, (s - op.at) / (op.len * 0.4)) : 0;
+    // How far along the walk to the door is: marks light up, the party walks over, the lights drop, the door creaks open.
+    const part = (k: string) => { const x = step(k); return x ? Math.max(0, Math.min(1, (s - x.at) / x.len)) : 0; };
+    const mk = part('marks'), walk = ease(part('approach')), hush = part('hush'), open = Math.pow(part('open'), 1.6), vt = v.phase === 'tally' ? tally(v) : null, done = !vt || s >= vt.end;
+    const dx = doorX(g.doors, 24, w - 48), beat = hush > 0 && !open ? Math.pow(Math.max(0, Math.sin((s - step('hush')!.at) * 8.7)), 6) : 0, picked = done && g.winner !== null && !['clues', 'talk', 'vote'].includes(v.phase);
     dx.forEach((x, i) => {
-      const win = g.winner === i; door(p, x, th, win ? opening : 0, false, t); sconce(p, x - 26, 92, t, i); L.push({ x: x - (26), y: 88, r: 50, c: [26, 10, -4] });
-      const on = win && ['act', 'reveal', 'monster'].includes(v.phase) || g.tied.includes(i); if (on) L.push({ x, y: 100, r: 46, c: [70, 44, 6] });
-      const mk = g.marks?.[i]; if (mk && opening < 0.3) { p.disc(x, 97, 11, 11, K); p.blit(markSprite(mk, on ? '#ffd25a' : '#c9b6d6', '#5a3448'), x - 7, 90); L.push({ x, y: 97, r: 22, c: [60, 40, 10] }); } else tx.push({ s: String(i + 1), x, y: 97, size: 12, c: on ? '#ffd25a' : '#fff1d6', align: 'center' }); tx.push({ s: lab.door(th, g.loc, i), x, y: 74 - 3, size: 7, c: on ? '#ffd25a' : '#fff1d6', align: 'center', box: '#140d20cc' });
-      if (on && Math.floor(t * 4) % 2) for (const q of [-1, 1]) p.poly([x + q * 5, 46, x, 52, x + q, 46], hex('#ffd25a'));
-      if (reveal && g.votes) { const vs = v.players.filter(q => g.votes![q.id] === i); vs.forEach((q, k) => { if (s > 0.2 + k * 0.15) tx.push({ s: q.name, x, y: (63) - k * 7.4, size: 5.6, c: '#ffe2a0', align: 'center', box: '#140d20bb' }); }); }
+      const win = picked && g.winner === i, on = win || (done && g.tied.includes(i)), dim = vt && done && !on;
+      door(p, x + (win && beat > 0.5 ? Math.round(Math.sin(s * 70)) : 0), th, win ? open : 0, false, t, true); if (!hush) sconce(p, x - 26, 92, t, i); L.push({ x: x - 26, y: 88, r: 50 * (1 - walk * 0.7), c: [26, 10, -4] });
+      if (on) L.push({ x, y: 100, r: 46 - hush * 14, c: hush ? [16, 6, 0] : [70, 44, 6] });
+      if (walk < 0.4) {
+        const n = vt ? vt.list.filter(q => q.door === i && s >= q.at + 0.5).length : 0;
+        if (g.marks?.[i] && mk > 0) { const f = Math.min(1, mk * 2.4 - i * 0.25); if (f > 0) { p.disc(x, 97, 11, 11, K); p.blit(markSprite(g.marks[i]), x - 7, 90, { dither: f < 1 ? f : undefined }); L.push({ x, y: 97, r: 26 + Math.sin(t * 5) * 3, c: [80, 56, 10] }); } }
+        else tx.push({ s: String(i + 1), x, y: 97, size: 12, c: on ? '#ffd25a' : dim ? '#8a7a92' : '#fff1d6', align: 'center' });
+        tx.push({ s: lab.door(th, g.loc, i), x, y: 71, size: g.doors > 3 ? 6.2 : 7, c: on ? '#ffd25a' : '#fff1d6', align: 'center', box: '#140d20cc' });
+        for (let k = 0; k < n; k++) p.blit(torchSprite, x - n * 4 + k * 8, 50); if (n) L.push({ x, y: 54, r: 20 + n * 6, c: [40 + n * 10, 20 + n * 6, 0] });
+        if (on && !n && Math.floor(t * 4) % 2) for (const q of [-1, 1]) p.poly([x + q * 5, 46, x, 52, x + q, 46], hex('#ffd25a'));
+      }
     });
-    L.push({ x: x0 + w / 2, y: 140, r: 130 }); const pos = row(g.players, x0 + (40), w - (80), GROUND + 22), van = g.vanguard; const enter = v.phase === 'clues' ? Math.max(0, 1 - (s - 4) / 1.6) : 0;
-    for (const id in pos) { if (enter > 0) { pos[id].x -= enter * 120; pos[id].pose = 'walk'; } if (id === van) pos[id].y -= 7; }
-    if (opening && g.winner !== null) for (const id in pos) { const k = Math.min(1, into / (op!.len * 0.5)); pos[id].x += (dx[g.winner] - pos[id].x) * k; pos[id].y += (GROUND + 2 - pos[id].y) * k; pos[id].pose = 'walk'; }
-    party(c, pos, { hurt }); effects(c, cur, pos);
-    if (van && pos[van] && !opening) { p.poly([pos[van].x - 4, pos[van].y - 40, pos[van].x + 5, pos[van].y - 40, pos[van].x, pos[van].y - 34], hex('#ff8a3c')); }
+    L.push({ x: w / 2, y: 140, r: 130 - hush * 80, c: hush ? [-10, -10, -10] : undefined }); const base = row(g.players, 40, w - 80, GROUND + 22), pos: Pos = {}, van = g.vanguard; const enter = v.phase === 'clues' ? Math.max(0, 1 - (s - 4) / 1.6) : 0;
+    // Everyone stands at the door they voted for, from the count until the party moves off together.
+    const spot: Pos = {}; if (g.votes) dx.forEach((x, i) => { const ids = v.players.filter(q => g.votes![q.id] === i).map(q => q.id); ids.forEach((id, k) => { const r = Math.floor(k / 3), m = Math.min(3, ids.length - r * 3); spot[id] = { x: x + ((k % 3) - (m - 1) / 2) * 21, y: GROUND + 10 + r * 15 + (k % 2) * 3 }; }); });
+    g.players.forEach((id, i) => {
+      const a = { ...base[id] }, q = spot[id], u = !q ? 0 : vt ? ease((s - (vt.list.find(z => z.who === id)?.at ?? 99)) / 0.75) : 1; if (q) { a.x += (q.x - a.x) * u; a.y += (q.y - a.y) * u; }
+      if (u > 0 && u < 1) a.pose = 'walk'; if (enter > 0) { a.x -= enter * 120; a.pose = 'walk'; } if (id === van && !walk) a.y -= 7;
+      if (walk > 0 && g.winner !== null) { const front = id === (van ?? v.leader), k = front ? 0 : 1 + (i % 6), ty = front ? GROUND + 4 : GROUND + 12 + (k % 2) * 7, tx1 = dx[g.winner] + (front ? 0 : (k % 2 ? -1 : 1) * (12 + Math.floor((k - 1) / 2) * 13)); a.x += (tx1 - a.x) * walk; a.y += (ty - a.y) * walk; if (walk < 1) a.pose = 'walk'; }
+      pos[id] = a;
+    });
+    party(c, pos, { hurt, names: walk < 0.4 }); effects(c, cur, pos);
+    if (van && pos[van] && !walk) p.poly([pos[van].x - 4, pos[van].y - 40, pos[van].x + 5, pos[van].y - 40, pos[van].x, pos[van].y - 34], hex('#ff8a3c'));
+    if (walk > 0 && g.winner !== null) c.cam = { x: dx[g.winner], y: 108, k: 1 + walk * 0.9 + hush * 0.25 + open * 0.75 };
+    c.dark = Math.max(ease(hush * 4) * 0.85, 0); const o = step('open'); if (o) c.fade = Math.max(0, (s - (o.at + o.len - 0.35)) / 0.35);
   } else if (g.room) {
-    const pos = row(g.players, x0 + 4, w * (0.5), GROUND + 12), X = x0 + w * (0.74), cont = reveal && g.room === 'monster', k = fight ? Math.min(1, s / 0.8) : cont ? 1 : Math.min(1, (into - (op?.len ?? 0) * 0.5) / 0.9);
-    for (const id in pos) { pos[id].x -= (1 - k) * 60; if (k < 1) pos[id].pose = 'walk'; }
+    const pos = row(g.players, x0 + 4, w * (0.5), GROUND + 12), X = x0 + w * (0.74), k = rm ? ease((s - rm.at) / 1.6) : 1;
+    if (rm) c.fade = Math.max(0, 1 - (s - rm.at) / 0.5);
+    for (const id in pos) { pos[id].x -= (1 - k) * 90; if (k < 1) pos[id].pose = 'walk'; }
     const r = g.room, mo = at('monster') ?? tl.find(x => x.ev.k === 'monster'), hitNow = at('hit'); 
     L.push({ x: x0 + 20, y: 90, r: 60, c: [20, 8, 0] }, { x: x0 + w * 0.3, y: 132, r: 110 }); sconce(p, x0 + 14, 74, t, 1);
     if (r === 'treasure' || r === 'trapped') {
-      const o = into > (op?.len ?? 0) * 0.85; for (let i = 0; i < 26; i++) p.blit(coinSprite, X - 26 + noise(i) * 48, GROUND + 6 - noise(i + 50) * 7 * (1 - Math.abs(noise(i) - 0.5))); const ch = chestSprite(o); p.blit(ch, X - 18, GROUND - 14, { scale: 2 }); L.push({ x: X, y: 110, r: 70 + Math.sin(t * 4) * 4, c: [90, 60, 0] });
+      const o = reveal; for (let i = 0; i < 26; i++) p.blit(coinSprite, X - 26 + noise(i) * 48, GROUND + 6 - noise(i + 50) * 7 * (1 - Math.abs(noise(i) - 0.5))); const ch = chestSprite(o); p.blit(ch, X - 18, GROUND - 14, { scale: 2 }); L.push({ x: X, y: 110, r: 70 + Math.sin(t * 4) * 4, c: [90, 60, 0] });
       if (o) for (let i = 0; i < 14; i++) { const q = (t * 0.7 + noise(i)) % 1; p.set(X - 16 + noise(i + 7) * 34, 112 - q * 36, hex(i % 2 ? '#ffd25a' : '#fff6d0')); }
-      if (r === 'trapped') { const h = tl.find(x => ['hit', 'armor', 'block'].includes(x.ev.k) && x.at > op!.at), up = h ? Math.max(0, Math.min(1, (s - h.at + 0.15) * 8)) : 0; for (let i = 0; i < 6; i++) { const q = X - 64 + i * 6; p.poly([q - 2, GROUND + 12, q + 2, GROUND + 12, q, GROUND + 12 - up * 26], 0, ramp('#fff6e0', '#98a3bd', '#5d6684')); } }
+      if (r === 'trapped') { const h = step('sprung'), up = h ? Math.max(0, Math.min(1, (s - h.at + 0.15) * 8)) : 0; for (let i = 0; i < 6; i++) { const q = X - 64 + i * 6; p.poly([q - 2, GROUND + 12, q + 2, GROUND + 12, q, GROUND + 12 - up * 26], 0, ramp('#fff6e0', '#98a3bd', '#5d6684')); } }
     }
-    if (r === 'trap') { const h = tl.find(x => ['hit', 'armor', 'block'].includes(x.ev.k) && x.at > op!.at), q = h ? s - h.at : -1, f = x0 + w - 4; for (let i = 0; i < 4; i++) { const y = 84 + i * 13; p.rect(f - 10, y - 5, 12, 11, T[th].mort); p.rect(f - 9, y - 3, 8, 7, K); p.rect(f - 7, y - 1, 3, 3, hex('#ff5f57')); } if (q > -0.35) for (let i = 0; i < 12; i++) { const a = f - 12 - ((q + 0.35) * 330 + noise(i) * 90), y = 84 + (i % 4) * 13; if (a > x0 + 4 && a < f - 10) { p.rect(a, y, 11, 1, hex('#d9b88c')); p.poly([a - 4, y, a, y - 2, a, y + 2], hex('#d5dcea')); p.rect(a + 9, y - 1, 3, 3, hex('#e8443f')); } } L.push({ x: f - 20, y: 100, r: 60, c: [60, 0, 0] }); }
+    if (r === 'trap') { const h = tl.find(x => ['hit', 'armor', 'block'].includes(x.ev.k)), q = h ? s - h.at : -1, f = x0 + w - 4; for (let i = 0; i < 4; i++) { const y = 84 + i * 13; p.rect(f - 10, y - 5, 12, 11, T[th].mort); p.rect(f - 9, y - 3, 8, 7, K); p.rect(f - 7, y - 1, 3, 3, hex('#ff5f57')); } if (q > -0.35) for (let i = 0; i < 12; i++) { const a = f - 12 - ((q + 0.35) * 330 + noise(i) * 90), y = 84 + (i % 4) * 13; if (a > x0 + 4 && a < f - 10) { p.rect(a, y, 11, 1, hex('#d9b88c')); p.poly([a - 4, y, a, y - 2, a, y + 2], hex('#d5dcea')); p.rect(a + 9, y - 1, 3, 3, hex('#e8443f')); } } L.push({ x: f - 20, y: 100, r: 60, c: [60, 0, 0] }); }
     if (r === 'monster') {
       const beaten = mo && mo.ev.ok, q = mo ? s - mo.at : -1, dead = beaten && q > 0.5 ? 1 : 0, lunge = hitNow ? 3 : fight ? Math.max(0, Math.sin(t * 2.2)) : 0; const m = monster(th, t, lunge, dead); const slash = beaten && q > 0 && q < 0.6;
       p.blit(m, X - 56, GROUND + 14 - 84, { scale: 2, dither: dead ? Math.max(0, 1.1 - (q - 0.5) * 1.2) : undefined, tint: slash && Math.floor(q * 14) % 2 ? hex('#ffffff') : undefined }); L.push({ x: X, y: 100, r: 72, c: [50, 6, 10] });
@@ -143,10 +163,9 @@ function groupScene(c: Ctx, g: PubGroup) {
     }
     if (r === 'shrine') { const gl = hex('#6be0c8'); p.rect(X - 22, GROUND - 4, 44, 10, hex('#98a3bd')); p.rect(X - 16, GROUND - 12, 32, 9, hex('#d5dcea')); p.rect(X - 22, GROUND - 4, 44, 1, hex('#fff6e0')); p.ball(X, GROUND - 26, 9, 16, ramp('#fff6e0', '#d5dcea', '#98a3bd', '#5d6684')); p.ball(X, GROUND - 46, 7, 8, ramp('#fff6e0', '#d5dcea', '#98a3bd')); p.poly([X - 9, GROUND - 34, X - 30, GROUND - 58, X - 12, GROUND - 20], 0, ramp('#fff6e0', '#98a3bd')); p.poly([X + 9, GROUND - 34, X + 30, GROUND - 58, X + 12, GROUND - 20], 0, ramp('#fff6e0', '#98a3bd')); p.blit(heartSprite, X - 3, GROUND - 32 + Math.sin(t * 3) * 2); for (let i = 0; i < 18; i++) { const q = (t * 0.4 + noise(i)) % 1; p.set(X - 34 + noise(i + 3) * 68, GROUND - q * 80, gl); } L.push({ x: X, y: 92, r: 92 + Math.sin(t * 2) * 5, c: [10, 60, 50] }); }
     if (r === 'empty') { const web = hex('#b9a9c9'); for (let i = 0; i < 5; i++) p.line(x0 + w - 5, 30, x0 + w - 60 + i * 13, 30 + i * 12, web); for (let i = 1; i < 4; i++) p.line(x0 + w - 5 - i * 14, 30, x0 + w - 5 - i * 2, 30 + i * 13, web); p.rect(X - 12, GROUND + 2, 24, 7, T[th].floor[2]); p.rect(X - 9, GROUND - 2, 5, 6, hex('#d9c9b0')); p.rect(X - 8, GROUND, 1, 2, K); p.rect(X - 6, GROUND, 1, 2, K); const q = (t * 0.8) % 1; p.rect(X + 14, 40 + q * q * 90, 1, 3, hex('#7fb8e0')); L.push({ x: X, y: 110, r: 60 }); }
-    if (mo && mo.ev.ok && s > mo.at + 0.5 || r === 'shrine' || r === 'treasure') for (const id in pos) if (k >= 1) pos[id].pose = 'cheer';
+    if (mo && mo.ev.ok && s > mo.at + 0.5 || r === 'shrine' || r === 'treasure') for (const id in pos) if (k >= 1 && reveal) pos[id].pose = 'cheer';
     party(c, pos, { hurt }); effects(c, cur, pos);
   }
-  p.noclip();
 }
 function effects(c: Ctx, cur: Step[], pos: Pos) {
   const { p, tx, L, s } = c;
@@ -162,7 +181,15 @@ function effects(c: Ctx, cur: Step[], pos: Pos) {
     if (e.k === 'fights' && A) { p.line(A.x - 5, A.y - 28, A.x + 6, A.y - 39, hex('#fff6e0'), 2); p.line(A.x - 5, A.y - 39, A.x + 6, A.y - 28, hex('#d5dcea'), 2); }
     if ((e.k === 'sneaks' || e.k === 'hides') && A) up(A, '…', '#9fb4d8');
     if (e.k === 'bet' && A) up(A, '+1', '#9fe8ff');
-    if (e.k === 'offer' && B) p.blit(coinSprite, B.x - 2, B.y - 34); if (e.k === 'bard' && B) for (let i = 0; i < 3; i++) { p.rect(B.x - 8 + i * 8, B.y - 30 - ((f * 14 + i * 5) % 12), 2, 2, hex('#8fc4ff')); p.rect(B.x - 7 + i * 8, B.y - 34 - ((f * 14 + i * 5) % 12), 1, 5, hex('#8fc4ff')); }
+    if (e.k === 'offer' && B) p.blit(coinSprite, B.x - 2, B.y - 34); if (e.k === 'power' && e.act === 'bard' && B) for (let i = 0; i < 3; i++) { p.rect(B.x - 8 + i * 8, B.y - 30 - ((f * 14 + i * 5) % 12), 2, 2, hex('#8fc4ff')); p.rect(B.x - 7 + i * 8, B.y - 34 - ((f * 14 + i * 5) % 12), 1, 5, hex('#8fc4ff')); }
+    if (e.k === 'power' && B) {
+      const col = ({ knight: '#8fc4ff', healer: '#8ff0a0', thief: '#b9a9c9', scout: '#ff8a5c', merchant: '#ffd25a', bard: '#c9a0ff' } as Record<string, string>)[e.act!], h = hex(col); L.push({ x: B.x, y: B.y - 10, r: 60 * (1 - f * 0.5), c: [50, 45, 60] });
+      for (let i = 0; i < 60; i++) { const an = (i / 60) * 6.28, r = f * (e.act === 'knight' ? 80 : 46); p.set(B.x + Math.cos(an) * r, B.y - 10 + Math.sin(an) * r * 0.6, h); p.set(B.x + Math.cos(an) * r * 0.8, B.y - 10 + Math.sin(an) * r * 0.48, h); }
+      if (e.act === 'thief') for (let i = 0; i < 9; i++) p.disc(B.x - 14 + noise(i) * 28, B.y - 6 - noise(i + 5) * 18 - f * 8, 7 * (1 - f * 0.6), 6 * (1 - f * 0.6), hex(i % 2 ? '#98a3bd' : '#5d6684'));
+      if (e.act === 'merchant') for (let i = 0; i < 4; i++) { const z = Math.max(0, Math.min(1, f * 1.4 - i * 0.12)); p.blit(coinSprite, B.x + (236 - B.x) * z, B.y - 16 - Math.sin(z * 3.1) * 40); }
+      if (e.act === 'scout') { const x = 236, y = 88, r = 22 - f * 12; for (let i = 0; i < 40; i++) p.set(x + Math.cos(i * 0.157) * r, y + Math.sin(i * 0.157) * r, h); p.rect(x - r, y, r * 2, 1, h); p.rect(x, y - r, 1, r * 2, h); }
+      tx.push({ s: '★', x: B.x, y: B.y - 34 - f * 6, size: 10, c: col, align: 'center' });
+    }
     if (e.k === 'vanguard' && A) { L.push({ x: A.x, y: A.y - 10, r: 40, c: [80, 40, 0] }); }
   }
 }
@@ -206,14 +233,14 @@ function campScene(c: Ctx, seated = true) {
   if (seated) { const ids = v.players.filter(q => q.char), n = ids.length, pos: Pos = {}; ids.forEach((q, i) => { const l = i < Math.ceil(n / 2), k = l ? i : i - Math.ceil(n / 2); pos[q.id] = { x: l ? fx - 34 - k * 27 : fx + 34 + k * 27, y: 150 - k * 3, flip: !l }; }); party(c, pos); }
 }
 function bossScene(c: Ctx) {
-  const { p, v, t, s, L, tx } = c, b = v.boss!, th = v.themes[v.floor], rev = v.phase === 'bossReveal', tl = rev ? timeline(b.ev, 8.6) : [], cur = tl.filter(x => s >= x.at && s < x.at + x.len); p.copy(b.kind === 'gatekeeper' ? outside('road') : inside(th));
+  const { p, v, t, s, L, tx } = c, b = v.boss!, th = v.themes[v.floor], rev = v.phase === 'bossReveal', tl = rev ? timeline(b.ev) : [], cur = tl.filter(x => s >= x.at && s < x.at + x.len); p.copy(b.kind === 'gatekeeper' ? outside('road') : inside(th));
   if (b.kind === 'dragon') { for (let x = 0; x < W; x++) { const h = 16 + Math.sin(x * 0.045 + 1) * 7 + (x > 170 ? 9 : 0) + noise(x) * 1.5; for (let y = 0; y < h; y++) { const n = noise(x * 13 + y * 7); p.set(x, GROUND + 2 - y, hex(n > 0.86 ? '#fff6d0' : n > 0.45 ? '#ffc23c' : '#c9802c')); } } for (let i = 0; i < 9; i++) p.blit(chestSprite(i % 2 > 0), 8 + i * 38, GROUND - 26 + (i % 3) * 6); }
   if (b.kind === 'golem') { for (let y = 0; y < 100; y++) { const x = 296 + Math.sin(y * 0.1 + t * 3) * 2; p.rect(x, y + 28, 9, 1, hex((y + Math.floor(t * 20)) % 9 < 4 ? '#ffc23c' : '#ff7a2c')); } L.push({ x: 300, y: 90, r: 90, c: [90, 30, 0] }); }
   const at = cur.find(x => ['attack', 'bandit'].includes(x.ev.k)), aq = at && at.ev.k === 'attack' ? Math.sin(Math.min(1, (s - at.at) / at.len) * Math.PI) : 0, dd = tl.find(x => x.ev.k === 'dead'), dead = dd && s > dd.at ? Math.min(1, (s - dd.at) / 1.4) : b.dead && !rev ? 1 : 0;
   const did = cur.find(x => x.ev.k === 'did' && (x.ev.act === 'strike' || x.ev.act === 'strong')), inn = v.phase === 'bossIntro' ? Math.min(1, s / 1.8) : 1;
   const sp = boss(b.kind, { t, attack: aq, hurt: 0, dead }); const bx = 138 + (1 - inn) * 170 + (did ? Math.sin(s * 60) * 2 : 0); p.blit(sp, bx, GROUND + 16 - 144, { tint: did && Math.floor((s - did.at) * 16) % 2 === 0 ? hex('#ffffff') : undefined, dither: dead > 0.7 ? 1.3 - dead * 0.5 : undefined });
   const ids = v.players.map(q => q.id), pos: Pos = {}; ids.forEach((id, i) => { pos[id] = { x: 24 + (i % 4) * 27 + (i > 3 ? 12 : 0), y: GROUND + (i > 3 ? 24 : 1) }; }); const hurt: Record<string, number> = {};
-  if (did) { pos[did.ev.who!].x += Math.sin(((s - did.at) / did.len) * Math.PI) * 74; pos[did.ev.who!].pose = 'walk'; burst(p, 190, 90, s - did.at, 16, [hex('#fff6e0'), hex('#ffd25a'), hex('#ff8a3c')], 60, 40, did.i); tx.push({ s: did.ev.act === 'strong' ? '-2' : '-1', x: 206, y: 58 - (s - did.at) * 20, size: 14, c: '#ffd25a', align: 'center' }); }
+  if (did) { pos[did.ev.who!].x += Math.sin(((s - did.at) / did.len) * Math.PI) * 74; pos[did.ev.who!].pose = 'walk'; burst(p, 190, 90, s - did.at, 16, [hex('#fff6e0'), hex('#ffd25a'), hex('#ff8a3c')], 60, 40, did.i); tx.push({ s: `-${did.ev.n}`, x: 206, y: 58 - (s - did.at) * 20, size: 14, c: '#ffd25a', align: 'center' }); }
   for (const x of cur) { if (x.ev.k === 'hit') hurt[x.ev.who!] = s - x.at; if (x.ev.k === 'did') { const a = pos[x.ev.who!]; if (x.ev.act === 'loot') { a.pose = 'cheer'; p.blit(coinSprite, a.x, a.y - 36); L.push({ x: a.x, y: a.y, r: 30, c: [70, 50, 0] }); } if (x.ev.act === 'guard') effects(c, [{ ...x, ev: { k: 'shield', to: x.ev.who } }], pos); } }
   const guarding = rev && b.choice; if (guarding) for (const id of ids) if (b.choice![id] === 'guard' && c.st[id].alive && s > (tl.find(x => x.ev.k === 'did' && x.ev.who === id)?.at ?? 0)) { const a = pos[id]; p.rect(a.x + 8, a.y - 16, 3, 13, hex('#8fc4ff')); p.rect(a.x + 8, a.y - 16, 1, 13, hex('#ffffff')); }
   if (dead > 0.9) for (const id of ids) pos[id].pose = 'cheer'; party(c, pos, { hurt }); effects(c, cur, pos);
@@ -240,16 +267,24 @@ export function drawTV(p: Px, v: View, now: number, clock: number, lab: Labels):
   else if (v.phase === 'intro') { drawMap(c, idx - 1, idx, Math.min(1, s / 5)); amb = 0.45; }
   else if (v.phase === 'fork') { drawMap(c, idx - 1, idx - 1, 1); amb = 0.45; }
   else if (v.phase === 'clues' && s < mapT && v.stop > 0) { drawMap(c, idx - 1, idx, Math.min(1, s / 3)); amb = 0.45; }
-  else if (['clues', 'talk', 'vote', 'tie', 'act', 'monster', 'reveal'].includes(v.phase)) {
+  else if (['clues', 'talk', 'vote', 'tally', 'tie', 'act', 'opening', 'monster', 'reveal'].includes(v.phase)) {
     if (v.phase === 'clues' && v.stop === 0) c.s = s + 4; night = T[th].night; amb = ['talk', 'vote', 'act'].includes(v.phase) ? 0.26 + lf * 0.18 : 0.42;
     groupScene(c, v.groups[0]);
   } else if (v.phase === 'bossIntro' || v.phase === 'bossPick' || v.phase === 'bossReveal') { bossScene(c); night = T[th].night; amb = 0.36; }
   else if (v.phase === 'finale') { finaleScene(c); amb = 0.7; }
   else { campScene(c, true); if (v.phase === 'spoils') { for (let i = 0; i < 70; i++) { const a = noise(i), y = 158 - noise(i + 30) * 16 * (1 - Math.abs(a - 0.5) * 2); p.blit(coinSprite, 132 + a * 52, y); } L.push({ x: 160, y: 150, r: 60, c: [80, 60, 0] }); } amb = 0.35; }
+  if (c.dark) amb *= 1 - c.dark;
   p.light(L, amb, night);
+  // Close-ups: crop around the door and scale up, words included.
+  if (c.cam && c.cam.k > 1) {
+    const { k } = c.cam, cx = Math.max(W / 2 / k, Math.min(W - W / 2 / k, c.cam.x)), cy = Math.max(H / 2 / k, Math.min(H - H / 2 / k, c.cam.y)), src = p.d.slice();
+    for (let y = 0; y < H; y++) { const sy = Math.floor(cy + (y - H / 2) / k) * W; for (let x = 0; x < W; x++) p.d[y * W + x] = src[sy + Math.floor(cx + (x - W / 2) / k)]; }
+    c.tx = c.tx.map(q => ({ ...q, x: (q.x - cx) * k + W / 2, y: (q.y - cy) * k + H / 2 })).filter(q => q.x > 4 && q.x < W - 4 && q.y > 24 && q.y < H - 30);
+  }
+  if (c.fade) { const f = Math.min(1, c.fade); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bayer(x, y) < f) p.d[y * W + x] = K; if (f > 0.5) c.tx = []; }
   // Boss health is drawn after the light so it always reads.
   if (v.boss && ['bossIntro', 'bossPick', 'bossReveal'].includes(v.phase)) {
-    const b = v.boss, tl = v.phase === 'bossReveal' ? timeline(b.ev, 8.6) : [], back = tl.filter(x => x.ev.k === 'did' && s < x.at + 0.2).reduce((a, x) => a + (x.ev.act === 'strong' ? 2 : x.ev.act === 'strike' ? 1 : 0), 0), hp = Math.min(b.max, b.hp + back), w = 120, x0 = 186; p.rect(x0 - 2, 146, w + 4, 9, K); p.rect(x0, 148, w, 5, hex('#3a2c4a')); p.rect(x0, 148, (w * hp) / b.max, 5, hex('#e8443f')); p.rect(x0, 148, (w * hp) / b.max, 1, hex('#ff8a5c')); for (let i = 1; i < b.max; i++) p.rect(x0 + (w * i) / b.max, 148, 1, 5, K); c.tx.push({ s: `${hp}/${b.max}`, x: x0 + w / 2, y: 145, size: 7, c: '#fff1d6', align: 'center' });
+    const b = v.boss, tl = v.phase === 'bossReveal' ? timeline(b.ev) : [], back = tl.filter(x => x.ev.k === 'did' && s < x.at + 0.2).reduce((a, x) => a + (x.ev.n ?? 0), 0), hp = Math.min(b.max, b.hp + back), w = 120, x0 = 186; p.rect(x0 - 2, 146, w + 4, 9, K); p.rect(x0, 148, w, 5, hex('#3a2c4a')); p.rect(x0, 148, (w * hp) / b.max, 5, hex('#e8443f')); p.rect(x0, 148, (w * hp) / b.max, 1, hex('#ff8a5c')); for (let i = 1; i < b.max; i++) p.rect(x0 + (w * i) / b.max, 148, 1, 5, K); c.tx.push({ s: `${hp}/${b.max}`, x: x0 + w / 2, y: 145, size: 7, c: '#fff1d6', align: 'center' });
   }
   return { tx: c.tx };
 }

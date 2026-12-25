@@ -1,7 +1,7 @@
 import { CFG } from './config';
 import type { State, Player, Group, Room, Offer, Mark, Fact } from './types';
 import { MARKS, twin } from '../art/marks';
-import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, playerIntent, spoilsPot } from './core';
+import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, canPower, playerIntent, spoilsPot } from './core';
 
 const PRIOR: Record<Room, number> = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
 const WORTH: Record<Room, number> = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
@@ -19,10 +19,7 @@ function belief(s: State, p: Player, g: Group) {
     for (const c of heard) { if (c.kind === 'saw' && c.door === i) marks.push([c.mark, 0.8]); if (c.kind === 'means') means.push([c.mark, c.fact, 0.8]); if (c.kind === 'door' && c.door === i) know(c.fact, 0.6); }
     for (const [m, t] of marks) for (const [n, f, u] of means) if (m === n) know(f, t * u);
     p.notes.forEach(n => {
-      if (n.kind === 'peek' && n.door === i) ROOMS.forEach(r => {
-        const ok = n.word === 'gold' ? ['treasure', 'trapped'] : n.word === 'danger' ? ['trap', 'monster', 'trapped'] : ['shrine', 'empty']; if (!ok.includes(r)) b[r] = 0;
-      });
-    });
+      if (n.door === i) ROOMS.forEach(r => { if (r !== n.room) b[r] = 0; }); });
     const t = ROOMS.reduce((a, r) => a + b[r], 0) || 1; ROOMS.forEach(r => (b[r] /= t)); return b;
   });
 }
@@ -35,7 +32,7 @@ export function botOffer(s: State, o: Offer) {
 }
 
 export function botPhase(s: State, only?: string) {
-  const bots = s.players.filter(p => isBot(p) && (!only || p.id === only)).sort((a, b) => +(b.id === s.leader) - +(a.id === s.leader));
+  const bots = s.players.filter(p => isBot(p) && (!only || p.id === only)).sort((a, b) => +(b.id === s.leader) - +(a.id === s.leader) + (s.phase === 'vote' ? +(a.char === 'bard') * 9 - +(b.char === 'bard') * 9 : 0));
   const act = (p: Player, i: Parameters<typeof playerIntent>[2]) => { const a = p.away; try { playerIntent(s, p.id, i); } catch { /* bot tried something illegal, ignore */ } p.away = a; };
   for (const p of bots) {
     const g = groupOf(s, p.id), lead = s.leader === p.id, sv = p.loyalty === 'servant';
@@ -66,10 +63,9 @@ export function botPhase(s: State, only?: string) {
       }
       case 'vote': {
         if (!g) break;
-        if (p.char === 'bard' && p.uses && mates.length && rnd(s) < 0.4) act(p, { t: 'bard', to: pick(s, mates).id });
         const v = belief(s, p, g).map(b => (sv && rnd(s) < 0.8 ? -value(b) : value(b)) + rnd(s) * 0.5);
         const deal = s.offers.find(o => o.to === p.id && o.status === 'yes'); if (deal) v[deal.door] += 1.2;
-        p.notes.forEach(n => { if (n.kind === 'vote') v[n.door] += 0.5; });
+        if (p.char === 'bard') Object.entries(g.votes).forEach(([id, d]) => { if (id !== p.id) v[d] += 0.35; });
         act(p, { t: 'vote', door: v.indexOf(Math.max(...v)) }); break;
       }
       case 'tie': if (lead && g) { const b = belief(s, p, g).map(value); act(p, { t: 'tie', door: best(g.tied, i => (sv ? -b[i] : b[i])) }); } break;
@@ -83,10 +79,11 @@ export function botPhase(s: State, only?: string) {
         if (p.char === 'scout') act(p, { t: 'guess', room: sv && rnd(s) < 0.4 ? pick(s, ROOMS) : best(ROOMS, r => b[r]) });
         break;
       }
-      case 'monster': if (g && g.doors[g.winner!].room === 'monster') act(p, { t: 'fight', yes: rnd(s) >= (sv ? 0.5 : (mates.length < 2 ? 0.5 : 1.1 / (mates.length + 1)) * (p.hearts === 1 ? 0.6 : 1)) }); break;
+      case 'monster': if (g && g.doors[g.winner!].room === 'monster') if (canPower(p) && rnd(s) < (sv && p.char !== 'thief' ? 0.1 : 0.3)) act(p, { t: 'power' }); else act(p, { t: 'fight', yes: rnd(s) >= (sv ? 0.5 : (mates.length < 2 ? 0.5 : 1.1 / (mates.length + 1)) * (p.hearts === 1 ? 0.6 : 1)) }); break;
       case 'camp': if (lead) { const l = living(s); act(p, { t: 'camp', pick: sv || l.reduce((a, q) => a + q.hearts, 0) / l.length > 2.7 ? 'gold' : 'hearts' }); } break;
       case 'bossPick': {
         const b = s.boss!, r = rnd(s), rich = Math.max(...living(s).map(q => q.gold)) === p.gold && p.gold > 0;
+        if (canPower(p) && rnd(s) < (sv && p.char !== 'thief' ? 0.12 : 0.5)) { act(p, { t: 'power' }); break; }
         if (sv) { act(p, { t: 'boss', act: r < 0.4 ? 'guard' : r < 0.75 ? 'loot' : 'strike' }); break; }
         const scared = p.hearts === 1 && r < (b.kind === 'dragon' && rich ? 0.6 : 0.4);
         act(p, { t: 'boss', act: scared ? 'guard' : r > 0.9 && p.hearts > 2 ? 'loot' : p.gold >= 2 && rnd(s) < (b.kind === 'dragon' ? 0.65 : 0.35) ? 'strong' : 'strike' }); break;

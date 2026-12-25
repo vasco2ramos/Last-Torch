@@ -1,4 +1,5 @@
 import { CFG } from './config';
+import { SCENES, opening, sceneLen, tallyLen } from './pace';
 import type { State, Room, Fact, Mark, Char, Theme, Group, Player, Intent, Lang, Clue, Ev, BossKind, Phase, Path } from './types';
 import { botPhase, botOffer } from './bots';
 import { MARKS, twin } from '../art/marks';
@@ -33,7 +34,7 @@ export const last = (s: State) => s.floor === s.floors - 1;
 
 export function createGame(seed: number, lang: Lang = 'en'): State {
   return {
-    v: 1, rng: seed | 0, phase: 'lobby', start: 0, deadline: 0, pausedLeft: null, speed: 1, hostLang: lang, floors: 2, floorsSet: false,
+    v: 1, rng: seed | 0, phase: 'lobby', start: 0, deadline: 0, pausedLeft: null, speed: 1, slow: false, hostLang: lang, floors: 2, floorsSet: false,
     floor: 0, stop: 0, themes: [], leader: null, players: [], groups: [], calm: 'A', route: null, pathVotes: {}, ready: [], act: {}, vanguardPick: null, tiePick: null,
     offers: [], claims: [], heartsLost: 0, boss: null, campPick: null, campDone: null, split: null, bank: {}, dragonDead: null, wiped: false,
     before: {}, seq: 1, hist: [], force: null,
@@ -49,7 +50,7 @@ export function addPlayer(s: State, id: string, name: string, lang: Lang, bot = 
   if (s.players.some(p => p.name.toLowerCase() === name.toLowerCase())) no('nameTaken');
   s.players.push({
     id, name, char: null, lang, bot, away: false, hearts: 0, gold: 0, glory: 0, hidden: 0, banked: 0, alive: true, loyalty: 'hero', goal: 0,
-    servantFloor: 0, uses: 0, freeHit: false, clue: null, notes: [], stats: { lost: 0, dmg: 0, robbed: 0, healed: 0, shielded: 0, deaths: 0 },
+    servantFloor: 0, uses: 0, power: false, freeHit: false, clue: null, notes: [], stats: { lost: 0, dmg: 0, robbed: 0, healed: 0, shielded: 0, deaths: 0 },
   });
   if (bot) P(s, id).char = pick(s, CHARS.filter(c => charFree(s, id, c)));
   defaultFloors(s); s.v++;
@@ -68,7 +69,7 @@ export function waiting(s: State): string[] {
   switch (s.phase) {
     case 'roles': case 'clues': case 'talk': case 'scores': return out(p => !s.ready.includes(p.id));
     case 'vote': return out(p => p.alive && groupOf(s, p.id)?.votes[p.id] === undefined);
-    case 'act': return out(p => (p.alive ? !s.ready.includes(p.id) : !s.act[p.id]?.bet));
+    case 'act': return out(p => (p.alive ? canAct(s, p) && !s.ready.includes(p.id) : !s.act[p.id]?.bet));
     case 'monster': return out(p => { const g = groupOf(s, p.id); return p.alive && !!g && g.doors[g.winner!].room === 'monster' && g.fights[p.id] === undefined; });
     case 'bossPick': return out(p => (p.alive ? !s.boss!.choice[p.id] : !s.act[p.id]?.bet));
     case 'bank': return out(p => p.alive && !s.bank[p.id]);
@@ -79,14 +80,31 @@ export function waiting(s: State): string[] {
     default: return ['-'];
   }
 }
+// Nobody waits for a player who has nothing to do before the door opens.
+export function canAct(s: State, p: Player) {
+  const mates = living(s).filter(q => q.id !== p.id); if (!mates.length) return false; if (s.leader === p.id) return true;
+  return p.char === 'knight' || p.char === 'scout' || (p.char === 'healer' && p.uses > 0 && living(s).some(q => q.hearts < CFG.hearts.max)) || (p.char === 'thief' && p.uses > 0 && mates.some(q => q.gold > 0));
+}
 function settle(s: State, now: number) {
   if (s.pausedLeft !== null || s.phase === 'lobby' || s.phase === 'finale') return;
   if (READY_PHASES.includes(s.phase) && !s.players.some(p => !isBot(p))) return;
-  if (waiting(s).length === 0) s.deadline = Math.min(s.deadline, Math.max(now, s.start + CFG.time[s.phase][1] * 1000 * s.speed));
+  if (!SCENES.includes(s.phase) && waiting(s).length === 0) s.deadline = Math.min(s.deadline, Math.max(now, s.start + CFG.time[s.phase][1] * 1000 * s.speed));
+}
+// Scenes last as long as their story takes. Thinking time comes from the config and the host's pace.
+export function phaseLen(s: State, phase: Phase): number {
+  const g = s.groups[0];
+  switch (phase) {
+    case 'intro': return 8; case 'bossIntro': return 7;
+    case 'tally': return tallyLen(Object.keys(g.votes).length);
+    case 'opening': return sceneLen(opening(g.pre, g.winner!, g.doors[g.winner!].room), 0);
+    case 'reveal': return sceneLen(g.ev);
+    case 'bossReveal': return sceneLen(s.boss!.ev);
+    default: return CFG.time[phase][0] * (s.slow ? CFG.relaxed : 1);
+  }
 }
 function enter(s: State, phase: Phase, now: number) {
   s.phase = phase; s.start = now; s.ready = [];
-  s.deadline = now + CFG.time[phase][0] * 1000 * s.speed;
+  s.deadline = now + phaseLen(s, phase) * 1000 * s.speed;
   if (phase === 'finale' || phase === 'lobby') s.deadline = 0;
   botPhase(s); settle(s, now);
 }
@@ -125,7 +143,8 @@ function startFloor(s: State, now: number) {
     if (!p.alive) { p.alive = true; p.hearts = CFG.hearts.revive; }
     p.goal = 0; p.servantFloor = 0; p.freeHit = p.char === 'knight';
     if (p.char === 'merchant') p.gold += CFG.merchant.purse;
-    p.uses = p.char === 'healer' ? CFG.healer.uses : p.char === 'thief' ? CFG.thief.uses : p.char === 'scout' ? CFG.scout.uses : p.char === 'bard' ? CFG.bard.uses : 0;
+    p.uses = p.char === 'healer' ? CFG.healer.uses : p.char === 'thief' ? CFG.thief.uses : p.char === 'scout' ? CFG.scout.uses : 0;
+    p.power = true;
   }
   if (s.floor === 0) s.leader = pick(s, s.players).id; else crown(s);
   enter(s, 'intro', now);
@@ -137,13 +156,15 @@ const DANGER: Record<Theme, [Room, number][]> = {
 };
 // The quieter path has fewer traps and monsters, and less gold. The richer one is the opposite.
 const MOOD: Record<'calm' | 'rich', { safe: [Room, number][]; odds: Partial<Record<Room, number>> }> = {
-  calm: { safe: [['treasure', 34], ['shrine', 33], ['empty', 33]], odds: { treasure: 0.8, trapped: 0.5, trap: 0.4, monster: 0.4, empty: 5 } },
+  calm: { safe: [['treasure', 44], ['shrine', 22], ['empty', 34]], odds: { treasure: 1, trapped: 0.6, trap: 0.5, monster: 0.5, empty: 4 } },
   rich: { safe: [['treasure', 78], ['shrine', 10], ['empty', 12]], odds: { trapped: 1.8, trap: 1.1, monster: 1.4, empty: 0 } },
 };
 function makeDoors(s: State, count: number, mood?: 'calm' | 'rich') {
-  const m = mood && MOOD[mood], odds = DANGER[s.themes[s.floor]].map(([r, w]) => [r, w * (m?.odds[r] ?? 1)] as [Room, number]); if (mood === 'calm') odds.push(['shrine', 30]);
-  const kinds: Room[] = [weighted(s, m?.safe ?? [['treasure', 46], ['shrine', 26], ['empty', 28]])];
-  while (kinds.length < count) { const k = weighted(s, odds); if (!kinds.includes(k)) kinds.push(k); }
+  const m = mood && MOOD[mood], odds = DANGER[s.themes[s.floor]].map(([r, w]) => [r, w * (m?.odds[r] ?? 1)] as [Room, number]); if (mood === 'calm') odds.push(['shrine', 14]);
+  // Every set of doors has something to win and something to fear, so there's always a reason to argue.
+  let kinds: Room[];
+  do { kinds = [weighted(s, m?.safe ?? [['treasure', 52], ['shrine', 20], ['empty', 28]])]; while (kinds.length < count) { const k = weighted(s, odds); if (kinds.filter(x => x === k).length < 2) kinds.push(k); } }
+  while (!kinds.some(k => FACTS[k].includes('gold')) || !kinds.some(k => FACTS[k].includes('blood')));
   if (s.force) kinds.fill(s.force);
   const marks = shuffle(s, [...MARKS]).slice(0, count);
   return shuffle(s, kinds).map((room, i) => ({ room, mark: marks[i] }));
@@ -152,11 +173,11 @@ function makeDoors(s: State, count: number, mood?: 'calm' | 'rich') {
 function dealClues(s: State, g: Group) {
   const ps = shuffle(s, liveIn(s, g)), D = g.doors, on = D.map(d => d.mark), start = Math.floor(rnd(s) * D.length);
   const told = D.map(d => shuffle(s, FACTS[d.room])), used = D.map(() => 0);
-  // With 4 or more people, one of them knows about a mark that isn't here: the look-alike of a real one, with the opposite meaning.
-  const fakes = D.filter(d => !on.includes(twin(d.mark))), decoy = ps.length >= 4 && fakes.length ? pick(s, fakes) : null, odd = decoy ? Math.floor(rnd(s) * ps.length) : -1;
+  // With 4 or more people, one of them (two with 6 or more) knows about a mark that isn't here: the look-alike of a real one, with the opposite meaning.
+  const fakes = D.filter(d => !on.includes(twin(d.mark))), decoys = shuffle(s, fakes).slice(0, ps.length >= 6 ? 2 : ps.length >= 4 ? 1 : 0);
   ps.forEach((p, i) => {
     const door = (start + i) % D.length;
-    if (i === odd) { const f = pick(s, FACTS[decoy!.room]), flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'safe', safe: 'blood' }; p.clue = { door, mark: on[door], about: twin(decoy!.mark), fact: flip[f] }; return; }
+    const decoy = decoys[i]; if (decoy) { const f = pick(s, FACTS[decoy.room]), flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'safe', safe: 'blood' }; p.clue = { door, mark: on[door], about: twin(decoy.mark), fact: flip[f] }; return; }
     const others = D.map((_, k) => k).filter(k => k !== door), low = Math.min(...others.map(k => used[k])), k = pick(s, others.filter(x => used[x] === low));
     p.clue = { door, mark: on[door], about: on[k], fact: told[k][used[k]++ % 2] };
   });
@@ -165,14 +186,14 @@ function startStop(s: State, now: number) {
   s.act = {}; s.vanguardPick = null; s.tiePick = null; s.offers = []; s.claims = [];
   for (const p of s.players) { p.clue = null; p.notes = []; }
   const mid = s.stop === 1 || s.stop === 2, r = s.route ?? 'A', loc = s.stop === 0 ? 's0' : s.stop === 3 ? 's3' : r.toLowerCase() + s.stop;
-  s.groups = [{ id: 'A', loc, players: s.players.map(p => p.id), doors: makeDoors(s, rnd(s) < 0.45 ? 2 : 3, mid ? (r === s.calm ? 'calm' : 'rich') : undefined), votes: {}, winner: null, tied: [], vanguard: null, fights: {}, ev: [] }];
+  s.groups = [{ id: 'A', loc, players: s.players.map(p => p.id), doors: makeDoors(s, living(s).length >= 4 ? CFG.doors.many : CFG.doors.few, mid ? (r === s.calm ? 'calm' : 'rich') : undefined), votes: {}, winner: null, tied: [], vanguard: null, fights: {}, powers: {}, pre: [], ev: [] }];
   s.groups.forEach(g => dealClues(s, g));
   enter(s, 'clues', now);
 }
 function beginBoss(s: State, now: number) {
   const n = living(s).length, kind: BossKind = last(s) ? 'dragon' : s.themes[s.floor] === 'road' ? 'gatekeeper' : 'golem';
   const extra = kind === 'dragon' ? Math.floor(s.heartsLost / (CFG.boss.dragonHeartsPerHp * s.floors)) : 0;
-  const hp = Math.round(n * (kind === 'dragon' ? CFG.boss.dragonHpPerPlayer : CFG.boss.hpPerPlayer)) + extra;
+  const hp = Math.round(n * (kind === 'dragon' ? CFG.boss.dragonHpPerPlayer : CFG.boss.hpPerPlayer)) - CFG.boss.fewer + extra;
   s.act = {};
   s.boss = { kind, hp, max: hp, extra, round: 1, dmg: {}, choice: {}, lastGuard: [], ev: [], dead: false };
   enter(s, 'bossIntro', now);
@@ -183,23 +204,23 @@ function resolveAct(s: State) {
     const L = liveIn(s, g);
     if (s.leader && L.some(p => p.id === s.leader) && L.length > 1) {
       g.vanguard = L.some(p => p.id === s.vanguardPick && p.id !== s.leader) ? s.vanguardPick : pick(s, L.filter(p => p.id !== s.leader)).id;
-      g.ev.push({ k: 'vanguard', who: g.vanguard! });
+      g.pre.push({ k: 'vanguard', who: g.vanguard! });
     }
-    for (const o of s.offers) if (g.players.includes(o.from)) g.ev.push({ k: 'offer', by: o.from });
+    for (const o of s.offers) if (g.players.includes(o.from)) g.pre.push({ k: 'offer', by: o.from });
     const by = (c: Char) => L.filter(p => p.char === c && s.act[p.id]?.target);
-    for (const k of by('knight')) { const to = s.act[k.id].target!; shields[to] = k.id; g.ev.push({ k: 'shield', by: k.id, to }); }
+    for (const k of by('knight')) { const to = s.act[k.id].target!; shields[to] = k.id; g.pre.push({ k: 'shield', by: k.id, to }); }
     for (const h of by('healer')) {
       const t = P(s, s.act[h.id].target!); if (h.uses < 1 || !t.alive || t.hearts >= CFG.hearts.max) continue;
       h.uses--; heal(t, 1); if (t.id !== h.id) { goal(h, CFG.healer.perHeart); h.stats.healed++; }
-      g.ev.push({ k: 'heal', by: h.id, to: t.id });
+      g.pre.push({ k: 'heal', by: h.id, to: t.id });
     }
     for (const t of by('thief')) {
       const v = P(s, s.act[t.id].target!); if (t.uses < 1 || !v.alive || !t.alive || v.gold < 1) continue;
       t.uses--;
       if (rnd(s) < (v.gold > t.gold ? CFG.thief.richer : CFG.thief.poorer)) {
         const n = Math.min(CFG.thief.max, v.gold); v.gold -= n; t.gold += n; t.stats.robbed += n; goal(t, CFG.thief.perRob);
-        g.ev.push({ k: 'rob', by: t.id, to: v.id, ok: true, n });
-      } else { g.ev.push({ k: 'rob', by: t.id, to: v.id, ok: false }); hurt(s, t.id, 1, g.ev, shields); }
+        g.pre.push({ k: 'rob', by: t.id, to: v.id, ok: true, n });
+      } else { g.pre.push({ k: 'rob', by: t.id, to: v.id, ok: false }); hurt(s, t.id, 1, g.pre, shields); }
     }
   }
   return shields;
@@ -207,32 +228,36 @@ function resolveAct(s: State) {
 export const needed = (n: number) => Math.ceil(n * CFG.monster.needShare);
 function resolveRooms(s: State) {
   const shields: Record<string, string> = {};
-  for (const g of s.groups) for (const e of g.ev) if (e.k === 'shield') shields[e.to!] = e.by!;
+  for (const g of s.groups) for (const e of g.pre) if (e.k === 'shield') shields[e.to!] = e.by!;
   const rooms: Room[] = [];
   for (const g of s.groups) {
     const room = g.doors[g.winner!].room, L = liveIn(s, g); rooms.push(room);
-    g.ev.push({ k: 'open' });
     const before = g.ev.length;
     const gold = (p: Player, n: number) => { p.gold += n; g.ev.push({ k: 'gold', who: p.id, n }); };
     const van = L.find(p => p.id === g.vanguard)?.id ?? null;
     if (L.length) {
       if (room === 'treasure' || room === 'trapped') L.forEach(p => gold(p, CFG.gold.treasure + (p.id === van ? CFG.gold.vanguardBonus : 0)));
-      if (room === 'trapped') hurt(s, van ?? pick(s, L).id, 1, g.ev, shields);
+      if (room === 'trapped') g.ev.push({ k: 'sprung' }), hurt(s, van ?? pick(s, L).id, 1, g.ev, shields);
       if (room === 'trap') {
         const first = van ?? pick(s, L).id, rest = L.filter(p => p.id !== first);
         hurt(s, first, 1, g.ev, shields); if (rest.length) hurt(s, pick(s, rest).id, 1, g.ev, shields);
       }
       if (room === 'monster') {
         // Fight or sneak. A lone sneak gets rich and a fighter pays for the gap. Two or more get caught.
-        // With fewer than half fighting, the monster wins and everybody pays.
+        // With too few fighting, the monster wins and everybody pays. Powers bend all of this.
         for (const p of L) g.fights[p.id] ??= true; // Too slow to choose counts as fighting.
-        const F = L.filter(p => g.fights[p.id]), S = L.filter(p => !g.fights[p.id]); g.beaten = F.length >= needed(L.length);
-        const fell = () => g.ev.push({ k: 'monster', ok: g.beaten, n: F.length });
-        L.forEach(p => g.ev.push({ k: g.fights[p.id] ? 'fights' : 'sneaks', who: p.id }));
-        if (!g.beaten) { fell(); L.forEach(p => hurt(s, p.id, 1, g.ev, shields)); }
+        const U = usePowers(s, L.filter(p => g.powers[p.id])), gone = U('thief'), R = L.filter(p => !gone.includes(p));
+        const F = R.filter(p => g.fights[p.id]), S = R.filter(p => !g.fights[p.id]), song = U('bard').length;
+        const might = F.reduce((a, p) => a + (U('scout').includes(p) ? CFG.power.scoutHit : 1) + song, 0); g.beaten = might >= needed(R.length);
+        const fell = () => g.ev.push({ k: 'monster', ok: g.beaten, n: F.length }), harm = guarded(s, U, g.ev, shields);
+        L.forEach(p => g.ev.push(g.powers[p.id] ? { k: 'power', by: p.id, act: p.char! } : { k: g.fights[p.id] ? 'fights' : 'sneaks', who: p.id }));
+        U('merchant').forEach(p => (p.gold -= CFG.power.bribe)); gone.forEach(p => gold(p, CFG.power.thiefGold)); healPower(s, U, g.ev);
+        if (!g.beaten) { fell(); R.forEach(p => harm(p.id, 1)); }
         else if (!S.length) { fell(); F.forEach(p => gold(p, CFG.monster.allFight)); }
-        else if (S.length === 1) { g.ev.push({ k: 'away', who: S[0].id }); gold(S[0], CFG.monster.loneSneak); hurt(s, pick(s, F).id, 1, g.ev, shields); fell(); }
-        else { g.ev.push({ k: 'caught' }); S.forEach(p => hurt(s, p.id, 1, g.ev, shields)); fell(); F.forEach(p => { if (p.alive) gold(p, CFG.monster.fighter); }); }
+        else if (S.length === 1) { g.ev.push({ k: 'away', who: S[0].id }); gold(S[0], CFG.monster.loneSneak); harm(pick(s, F).id, 1); fell(); }
+        else { g.ev.push({ k: 'caught' }); S.forEach(p => harm(p.id, 1)); fell(); F.forEach(p => { if (p.alive) gold(p, CFG.monster.fighter); }); }
+        if (song) F.forEach(p => { if (p.alive) gold(p, song * CFG.power.bardGold); });
+        harm.end();
       }
       if (room === 'shrine') { const m = Math.min(...L.map(p => p.hearts)); const t = pick(s, L.filter(p => p.hearts === m)); if (heal(t, 1)) g.ev.push({ k: 'heart', who: t.id }); }
     }
@@ -246,29 +271,53 @@ function resolveRooms(s: State) {
   if (all.length > n) s.groups[0].ev.push(...all.slice(n));
   s.hist.push({ floor: s.floor, stop: s.stop, route: s.route, rooms });
 }
+// ---- fight powers ----
+type Used = (c: Char) => Player[];
+function usePowers(s: State, who: Player[]): Used { for (const p of who) { p.power = false; goal(p, CFG.power.glory); } return c => who.filter(p => p.char === c); }
+export const canPower = (p: Player) => p.power && (p.char !== 'merchant' || p.gold >= CFG.power.bribe);
+function healPower(s: State, U: Used, ev: Ev[]) {
+  for (const h of U('healer')) for (const t of shuffle(s, living(s)).filter(p => p.hearts < CFG.hearts.max).sort((a, b) => a.hearts - b.hearts).slice(0, CFG.power.healed)) {
+    heal(t, 1); ev.push({ k: 'heal', by: h.id, to: t.id }); if (t !== h) { goal(h, CFG.healer.perHeart); h.stats.healed++; }
+  }
+}
+// Damage in a fight, after a bribe (nobody is hurt) or a shield wall (the knight pays one heart for everyone).
+function guarded(s: State, U: Used, ev: Ev[], shields: Record<string, string>) {
+  const wall = U('knight')[0], bribe = U('merchant')[0]; let blocked = 0, told = false;
+  const f = (id: string, n: number) => {
+    if (bribe) { if (!told) ev.push({ k: 'bribed' }); told = true; return; }
+    if (wall && wall.id !== id && P(s, id).alive) { blocked++; ev.push({ k: 'block', by: wall.id, to: id, n }); goal(wall, CFG.knight.perHeart); wall.stats.shielded += n; return; }
+    if (wall && wall.id === id) { blocked++; return; }
+    hurt(s, id, n, ev, shields);
+  };
+  f.end = () => { if (blocked) hurt(s, wall.id, 1, ev, {}); }; return f;
+}
 function resolveBoss(s: State) {
   const b = s.boss!, L = living(s); b.ev = [];
-  for (const p of L) if (!b.choice[p.id] || (b.choice[p.id] === 'strong' && p.gold < CFG.gold.strongStrike)) b.choice[p.id] = b.choice[p.id] ? 'strike' : 'guard';
+  for (const p of L) { const a = b.choice[p.id]; if (!a) b.choice[p.id] = 'guard'; else if ((a === 'strong' && p.gold < CFG.gold.strongStrike) || (a === 'power' && !canPower(p))) b.choice[p.id] = 'strike'; }
   if (b.kind === 'golem') { const p = pick(s, L); b.choice[p.id] = pick(s, ['strike', 'guard', 'loot'] as const); b.ev.push({ k: 'scramble', who: p.id }); }
+  const U = usePowers(s, L.filter(p => b.choice[p.id] === 'power')), gone = U('thief'), song = U('bard').length;
+  const gold = (p: Player, n: number) => { p.gold += n; b.ev.push({ k: 'gold', who: p.id, n }); };
+  for (const c of CHARS) for (const p of U(c)) { b.ev.push({ k: 'power', by: p.id, act: c }); if (c === 'merchant') p.gold -= CFG.power.bribe; if (c === 'thief') gold(p, CFG.power.thiefGold); }
+  healPower(s, U, b.ev);
   for (const p of L) {
-    const a = b.choice[p.id]; b.ev.push({ k: 'did', who: p.id, act: a });
-    if (a === 'strike' || a === 'strong') {
-      const n = a === 'strong' ? 2 : 1; if (n === 2) p.gold -= CFG.gold.strongStrike;
-      b.hp -= n; b.dmg[p.id] = (b.dmg[p.id] ?? 0) + n; p.stats.dmg += n;
-    }
-    if (a === 'loot') p.gold += CFG.gold.loot;
+    const a = b.choice[p.id]; if (gone.includes(p)) continue;
+    if (a === 'guard' || a === 'loot') { b.ev.push({ k: 'did', who: p.id, act: a }); if (a === 'loot') p.gold += CFG.gold.loot; continue; }
+    const n = (a === 'strong' ? 2 : a === 'power' && p.char === 'scout' ? CFG.power.scoutHit : 1) + song; if (a === 'strong') p.gold -= CFG.gold.strongStrike;
+    b.ev.push({ k: 'did', who: p.id, act: a === 'power' ? 'strike' : a, n }); b.hp -= n; b.dmg[p.id] = (b.dmg[p.id] ?? 0) + n; p.stats.dmg += n;
+    if (song) gold(p, song * CFG.power.bardGold);
   }
   if (b.hp <= 0) { b.hp = 0; b.dead = true; b.ev.push({ k: 'dead' }); }
   else {
-    const n = Math.ceil(L.length * CFG.boss.hitShare); let t = shuffle(s, L.map(p => p.id));
-    if (b.kind === 'dragon') { const m = Math.max(...L.map(p => p.gold)); if (m > 0) { const r = pick(s, L.filter(p => p.gold === m)).id; t = [r, ...t.filter(i => i !== r)]; } }
-    const targets = t.slice(0, n);
+    const T = L.filter(p => !gone.includes(p)), n = Math.ceil(T.length * CFG.boss.hitShare); let t = shuffle(s, T.map(p => p.id));
+    if (b.kind === 'dragon') { const m = Math.max(...T.map(p => p.gold)); if (m > 0) { const r = pick(s, T.filter(p => p.gold === m)).id; t = [r, ...t.filter(i => i !== r)]; } }
+    const harm = guarded(s, U, b.ev, {});
     const strike = (id: string, kind: string) => {
-      const a = b.choice[id]; b.ev.push({ k: kind, who: id, ok: a !== 'guard' });
-      if (a !== 'guard') hurt(s, id, a === 'loot' ? 2 : 1, b.ev, {});
+      const a = b.choice[id]; if (!U('merchant').length) b.ev.push({ k: kind, who: id, ok: a !== 'guard' });
+      if (a !== 'guard') harm(id, a === 'loot' ? 2 : 1);
     };
-    targets.forEach(i => strike(i, 'attack'));
-    if (b.kind === 'gatekeeper' && b.round > 1) { const c = L.filter(p => p.alive && !b.lastGuard.includes(p.id)); if (c.length) strike(pick(s, c).id, 'bandit'); }
+    t.slice(0, n).forEach(i => strike(i, 'attack'));
+    if (b.kind === 'gatekeeper' && b.round > 1) { const c = T.filter(p => p.alive && !b.lastGuard.includes(p.id)); if (c.length) strike(pick(s, c).id, 'bandit'); }
+    harm.end();
   }
   bets(s, b.ev);
   b.lastGuard = L.filter(p => b.choice[p.id] === 'guard').map(p => p.id);
@@ -325,20 +374,21 @@ function advance(s: State, now: number) {
     case 'talk': return enter(s, 'vote', now);
     case 'vote': {
       for (const o of s.offers) if (o.status === 'open') o.status = 'no';
-      let ask = false;
       for (const g of s.groups) {
         const c = g.doors.map((_, i) => Object.values(g.votes).filter(v => v === i).length), m = Math.max(...c);
         const top = c.flatMap((n, i) => (n === m ? [i] : []));
         if (top.length === 1) g.winner = top[0];
-        else { g.tied = top; if (liveIn(s, g).some(p => p.id === s.leader)) ask = true; else g.winner = pick(s, top); }
+        else { g.tied = top; if (!liveIn(s, g).some(p => p.id === s.leader)) g.winner = pick(s, top); }
       }
-      return enter(s, ask ? 'tie' : 'act', now);
+      return enter(s, 'tally', now);
     }
+    case 'tally': return enter(s, s.groups[0].winner === null ? 'tie' : 'act', now);
     case 'tie': for (const g of s.groups) if (g.winner === null) g.winner = s.tiePick !== null && g.tied.includes(s.tiePick) ? s.tiePick : pick(s, g.tied); return enter(s, 'act', now);
-    case 'act':
-      resolveAct(s);
-      if (s.groups.some(g => g.doors[g.winner!].room === 'monster' && liveIn(s, g).length)) return enter(s, 'monster', now);
+    case 'act': resolveAct(s); return enter(s, 'opening', now);
+    case 'opening': {
+      const g = s.groups[0]; if (g.doors[g.winner!].room === 'monster' && liveIn(s, g).length) return enter(s, 'monster', now);
       resolveRooms(s); return enter(s, 'reveal', now);
+    }
     case 'monster': resolveRooms(s); return enter(s, 'reveal', now);
     case 'reveal': return afterReveal(s, now);
     case 'camp': {
@@ -391,6 +441,7 @@ function hostIntent(s: State, i: Intent, now: number) {
       s.players.forEach(p => (p.hearts = CFG.hearts.start));
       return enter(s, 'roles', now);
     case 'floors': if (s.phase !== 'lobby' || ![1, 2, 3].includes(i.n)) no('phase'); s.floors = i.n; s.floorsSet = true; return;
+    case 'pace': if (s.phase !== 'lobby') no('phase'); s.slow = i.slow === true; return;
     case 'hostLang': if (!LANG_IDS.includes(i.lang)) no('bad'); s.hostLang = i.lang; return;
     case 'addBot': {
       const used = s.players.map(p => p.name); const id = 'b' + s.seq++;
@@ -403,8 +454,8 @@ function hostIntent(s: State, i: Intent, now: number) {
     case 'skip': if (s.phase === 'lobby' || s.phase === 'finale') no('phase'); if (s.pausedLeft !== null) s.pausedLeft = null; advance(s, now); return;
     case 'again': {
       if (s.phase !== 'finale') no('phase');
-      const f = createGame(s.rng, s.hostLang); const old = s.players, v = s.v, sp = s.speed, fl = s.floors, fs = s.floorsSet, seq = s.seq;
-      Object.assign(s, f, { v, speed: sp, floors: fl, floorsSet: fs, seq });
+      const f = createGame(s.rng, s.hostLang); const old = s.players, v = s.v, sp = s.speed, fl = s.floors, fs = s.floorsSet, seq = s.seq, slow = s.slow;
+      Object.assign(s, f, { v, speed: sp, floors: fl, floorsSet: fs, seq, slow });
       old.forEach(p => { addPlayer(s, p.id, p.name, p.lang, p.bot); P(s, p.id).char = p.char; });
       return;
     }
@@ -422,7 +473,7 @@ export function playerIntent(s: State, id: string, i: Intent) {
     case 'char': need('lobby'); if (!CHARS.includes(i.char) || !charFree(s, id, i.char)) no('taken'); p.char = i.char; return;
     case 'lang': if (!LANG_IDS.includes(i.lang)) no('bad'); p.lang = i.lang; return;
     case 'ready': need('roles', 'clues', 'talk', 'act', 'scores'); if (!s.ready.includes(id)) s.ready.push(id); return;
-    case 'vote': need('vote'); alive(); door(i.door); g!.votes[id] = i.door; bardNotes(s, g!); return;
+    case 'vote': need('vote'); alive(); door(i.door); g!.votes[id] = i.door; return;
     case 'tie': need('tie'); lead(); if (!g?.tied.includes(i.door)) no('door'); s.tiePick = i.door; return;
     case 'vanguard': need('act'); lead(); mate(i.to); s.vanguardPick = i.to; return;
     case 'target': {
@@ -438,10 +489,9 @@ export function playerIntent(s: State, id: string, i: Intent) {
     case 'peek': {
       need('talk'); alive(); door(i.door); if (p.char !== 'scout' || p.uses < 1) no('uses');
       const r = g!.doors[i.door].room; p.uses--;
-      p.notes.push({ kind: 'peek', door: i.door, word: r === 'treasure' ? 'gold' : r === 'trapped' ? pick(s, ['gold', 'danger'] as const) : r === 'trap' || r === 'monster' ? 'danger' : 'nothing' });
+      p.notes.push({ kind: 'peek', door: i.door, room: r });
       return;
     }
-    case 'bard': need('vote'); alive(); mate(i.to); if (p.char !== 'bard' || p.uses < 1 || g!.votes[id] !== undefined) no('uses'); (s.act[id] ??= {}).target = i.to; bardNotes(s, g!); return;
     case 'offer': {
       need('talk'); alive(); const t = mate(i.to); door(i.door); if (p.char !== 'merchant') no('char');
       if (s.offers.some(o => o.from === id)) no('uses');
@@ -451,7 +501,9 @@ export function playerIntent(s: State, id: string, i: Intent) {
     }
     case 'answer': { need('talk', 'vote'); alive(); const o = s.offers.find(o => o.id === i.id); if (!o || o.to !== id || o.status !== 'open') no('bad'); answer(s, i.id, i.yes); return; }
     case 'say': need('talk'); alive(); door(i.door); if (!ALL_FACTS.includes(i.fact)) no('bad'); if (s.claims.filter(c => c.who === id).length >= 3) no('uses'); s.claims.push({ who: id, kind: 'door', door: i.door, fact: i.fact }); return;
-    case 'fight': need('monster'); alive(); if (!g || g.doors[g.winner!].room !== 'monster') no('phase'); g!.fights[id] = i.yes === true; return;
+    case 'fight': need('monster'); alive(); if (!g || g.doors[g.winner!].room !== 'monster') no('phase'); g!.fights[id] = i.yes === true; delete g!.powers[id]; return;
+    case 'power': need('monster', 'bossPick'); alive(); if (!canPower(p)) no('uses');
+      if (s.phase === 'bossPick') s.boss!.choice[id] = 'power'; else { if (!g || g.doors[g.winner!].room !== 'monster') no('phase'); g!.fights[id] = true; g!.powers[id] = true; } return;
     case 'camp': need('camp'); lead(); if (i.pick !== 'hearts' && i.pick !== 'gold') no('bad'); s.campPick = i.pick; return;
     case 'path': need('fork'); alive(); if (i.to !== 'A' && i.to !== 'B') no('bad'); s.pathVotes[id] = i.to; return;
     case 'boss': need('bossPick'); alive(); if (!['strike', 'strong', 'guard', 'loot'].includes(i.act)) no('bad'); if (i.act === 'strong' && p.gold < CFG.gold.strongStrike) no('gold'); s.boss!.choice[id] = i.act; return;
@@ -473,12 +525,3 @@ function answer(s: State, id: number, yes: boolean) {
   if (yes && m.gold >= o.amt) { m.gold -= o.amt; t.gold += o.amt; o.status = 'yes'; goal(m, CFG.merchant.perDeal); } else o.status = 'no';
 }
 export { answer };
-// A bard's peek lands as soon as the watched player has voted.
-export function bardNotes(s: State, g: Group) {
-  for (const p of liveIn(s, g)) {
-    const to = s.act[p.id]?.target;
-    if (p.char === 'bard' && s.phase === 'vote' && to && p.uses > 0 && g.votes[to] !== undefined) {
-      p.uses--; p.notes.push({ kind: 'vote', who: to, door: g.votes[to] }); g.ev.push({ k: 'bard', by: p.id }); delete s.act[p.id].target;
-    }
-  }
-}

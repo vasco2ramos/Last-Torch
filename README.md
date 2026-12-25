@@ -39,7 +39,11 @@ Browsers never read the database. Realtime carries only a version number, and ea
 
 ## How clues work
 
-Each door has a carved mark. Every player sees one mark on one door, and knows what a different mark means. No player's two pieces fit together, and marks mean something new at every stop, so the party has to describe them out loud.
+Each door has a carved mark. Every player sees one mark on one door, and knows what a different mark means. No player's two pieces fit together, and marks mean something new at every stop, so the party has to describe them out loud. The mark's colour means nothing. One mark somebody holds (two with 6+ players) is a look-alike that isn't on any door.
+
+There are 4 doors, or 3 when fewer than 4 players are alive. After the vote, the TV counts it one hero at a time, then walks the party to the door before it opens. Those scenes are timed by `src/engine/pace.ts`; thinking time is in `src/engine/config.ts`, and the host's relaxed pace doubles it.
+
+Each character has an everyday ability and one fight power per floor, for a monster room or a boss round.
 
 ## Changing the rules
 
