@@ -2,7 +2,10 @@
 var CFG = {
   players: { min: 4, max: 8, twoServantsFrom: 7 },
   hearts: { start: 3, max: 4, revive: 2, price: 3 },
-  gold: { treasure: 2, vanguardBonus: 2, campGold: 2, loot: 2, strongStrike: 2 },
+  // The shop opens before the first floor and at every camp.
+  items: { armor: 2, sword: 4, elixir: 3, lantern: 2, sack: 3, seal: 2 },
+  shop: { perVisit: 3, sword: 1, sack: 1 },
+  gold: { start: 5, treasure: 2, richBonus: 1, vanguardBonus: 2, campGold: 2, loot: 2, strongStrike: 2 },
   goalCap: 8,
   knight: { perHeart: 6 },
   healer: { uses: 2, perHeart: 3 },
@@ -14,8 +17,8 @@ var CFG = {
   power: { glory: 2, scoutHit: 3, thiefGold: 2, bribe: 2, bardGold: 1, healed: 2 },
   ghostBet: 1,
   servant: { perHeart: 1, capPerFloor: 2, dragonAlive: 2 },
-  hero: { dragonDead: 3 },
-  boss: { rounds: 3, hpPerPlayer: 3, dragonHpPerPlayer: 4, fewer: 4, hitShare: 0.5, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
+  hero: { dragonDead: 4 },
+  boss: { rounds: 3, hpPerPlayer: 4, dragonHpPerPlayer: 5.5, fewer: 4, hitShare: 0.6, kill: 3, topDamage: 2, dragonHeartsPerHp: 3 },
   spoils: { perPlayer: 2, maxEach: 4 },
   monster: { needShare: 0.5, allFight: 2, loneSneak: 4, fighter: 1 },
   stops: 4,
@@ -25,7 +28,8 @@ var CFG = {
   // The host's relaxed pace multiplies every thinking phase by this.
   // Seconds per phase, and the shortest a phase can last when everyone is done early.
   time: {
-    roles: [40, 4],
+    roles: [15, 4],
+    shop: [25, 4],
     fork: [20, 4],
     clues: [12, 5],
     talk: [45, 5],
@@ -93,15 +97,17 @@ var tallyLen = (votes) => 1 + votes * VOTE_GAP + 2.2;
 var SCENES = ["intro", "tally", "opening", "reveal", "bossIntro", "bossReveal"];
 
 // src/art/px.ts
+var W = 320;
 var B4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
+var sum = new Float64Array(W * 4);
 
 // src/art/marks.ts
 var MARKS = ["moon", "horn", "snake", "river", "eye", "fish", "key", "axe", "sun", "flower", "peaks", "crown"];
 var twin = (m) => MARKS[MARKS.indexOf(m) ^ 1];
 
 // src/engine/bots.ts
-var PRIOR = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
-var WORTH = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
+var PRIOR = { treasure: 0.36, trapped: 0.24, trap: 0.2, monster: 0.2 };
+var WORTH = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -0.6 };
 function belief(s, p, g) {
   return g.doors.map((d, i) => {
     if (p.loyalty === "servant") return Object.fromEntries(ROOMS.map((r) => [r, r === d.room ? 1 : 0]));
@@ -153,6 +159,17 @@ function botPhase(s, only) {
       continue;
     }
     switch (s.phase) {
+      case "shop": {
+        const want = shuffle(s, stock(s)).filter((i) => !has(p, i) && !(i === "elixir" && p.hearts > 2) && !(i === "sword" && sv)), buy = [];
+        let gold = p.gold - (s.campDone ? 0 : rnd(s) < 0.5 ? 1 : 0);
+        if (s.campDone && p.hearts < 3) want.sort((a, b) => +(b === "elixir") - +(a === "elixir"));
+        for (const i of want) if (buy.length < CFG.shop.perVisit && CFG.items[i] <= gold && rnd(s) < 0.75) {
+          buy.push(i);
+          gold -= CFG.items[i];
+        }
+        act(p, { t: "buy", items: buy });
+        break;
+      }
       case "fork": {
         const other = s.calm === "A" ? "B" : "A", l = living(s), weak = l.reduce((a, q) => a + q.hearts, 0) / l.length < 2.5 || p.hearts === 1;
         act(p, { t: "path", to: rnd(s) < (sv ? 0.2 : weak ? 0.8 : 0.4) ? s.calm : other });
@@ -163,14 +180,14 @@ function botPhase(s, only) {
         const c = p.clue;
         if (!c) break;
         let saw = c.mark, fact = c.fact;
-        const flip = { gold: "nogold", nogold: "gold", blood: "safe", safe: "blood" };
+        const flip = { gold: "nogold", nogold: "gold", blood: "quiet", quiet: "blood" };
         if (sv) {
           if (rnd(s) < 0.6) fact = flip[fact];
           else saw = rnd(s) < 0.6 ? twin(saw) : pick(s, [...MARKS]);
         }
         if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: "saw", door: c.door, mark: saw });
         if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: "means", mark: c.about, fact });
-        if (p.char === "scout" && p.uses && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: "peek", door: Math.floor(rnd(s) * g.doors.length) });
+        if (peeks(p) && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: "peek", door: Math.floor(rnd(s) * g.doors.length) });
         if (p.char === "merchant" && p.gold >= 1 && mates.length && rnd(s) < 0.75) {
           const b = belief(s, p, g).map(value).map((x) => sv ? -x : x);
           const to = pick(s, mates);
@@ -182,6 +199,7 @@ function botPhase(s, only) {
       case "vote": {
         if (!g) break;
         const v = belief(s, p, g).map((b) => (sv && rnd(s) < 0.8 ? -value(b) : value(b)) + rnd(s) * 0.5);
+        if (has(p, "seal") && rnd(s) < 0.4) act(p, { t: "seal", on: true });
         const deal = s.offers.find((o) => o.to === p.id && o.status === "yes");
         if (deal) v[deal.door] += 1.2;
         if (p.char === "bard") Object.entries(g.votes).forEach(([id, d]) => {
@@ -260,9 +278,10 @@ function botPhase(s, only) {
 }
 
 // src/engine/core.ts
-var FACTS = { treasure: ["gold", "safe"], trapped: ["gold", "blood"], trap: ["nogold", "blood"], monster: ["nogold", "blood"], shrine: ["nogold", "safe"], empty: ["nogold", "safe"] };
+var FACTS = { treasure: ["gold", "quiet"], trapped: ["gold", "blood", "quiet"], trap: ["nogold", "blood", "quiet"], monster: ["nogold", "blood"] };
 var ROOMS = Object.keys(FACTS);
-var ALL_FACTS = ["gold", "nogold", "blood", "safe"];
+var ALL_FACTS = ["gold", "nogold", "blood", "quiet"];
+var ITEMS = ["armor", "sword", "elixir", "lantern", "sack", "seal"];
 var CHARS = ["knight", "healer", "thief", "scout", "merchant", "bard"];
 var LANG_IDS = ["en", "pt", "es", "it"];
 var BOTS = ["Tom\xE9", "In\xEAs", "Lola", "Rui", "Nuria", "Beppo", "Olga", "Kit", "Z\xE9", "Marta"];
@@ -331,6 +350,7 @@ function createGame(seed, lang2 = "en") {
     campDone: null,
     split: null,
     bank: {},
+    buy: {},
     dragonDead: null,
     wiped: false,
     before: {},
@@ -340,12 +360,16 @@ function createGame(seed, lang2 = "en") {
   };
 }
 var themesFor = (n) => n === 1 ? ["road"] : n === 2 ? ["road", "lair"] : ["road", "halls", "lair"];
+function cleanName(s, raw, self) {
+  const name = String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, 12);
+  if (!name) no("name");
+  if (s.players.some((p) => p.id !== self && p.name.toLowerCase() === name.toLowerCase())) no("nameTaken");
+  return name;
+}
 function addPlayer(s, id, name, lang2, bot = false) {
   if (s.phase !== "lobby") no("started");
   if (s.players.length >= CFG.players.max) no("full");
-  name = name.replace(/\s+/g, " ").trim().slice(0, 12);
-  if (!name) no("name");
-  if (s.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) no("nameTaken");
+  name = cleanName(s, name);
   s.players.push({
     id,
     name,
@@ -367,6 +391,7 @@ function addPlayer(s, id, name, lang2, bot = false) {
     freeHit: false,
     clue: null,
     notes: [],
+    items: [],
     stats: { lost: 0, dmg: 0, robbed: 0, healed: 0, shielded: 0, deaths: 0 }
   });
   if (bot) P(s, id).char = pick(s, CHARS.filter((c) => charFree(s, id, c)));
@@ -390,6 +415,8 @@ function waiting(s) {
     case "talk":
     case "scores":
       return out((p) => !s.ready.includes(p.id));
+    case "shop":
+      return out((p) => p.alive && !s.buy[p.id]);
     case "vote":
       return out((p) => p.alive && groupOf(s, p.id)?.votes[p.id] === void 0);
     case "act":
@@ -454,6 +481,20 @@ function enter(s, phase, now) {
   botPhase(s);
   settle(s, now);
 }
+var has = (p, i) => p.items.includes(i);
+var drop = (p, i) => {
+  p.items = p.items.filter((x) => x !== i);
+};
+var peeks = (p) => (p.char === "scout" ? p.uses : 0) + (has(p, "lantern") ? 1 : 0);
+var stock = (s) => s.campDone && last(s) ? ["armor", "sword", "elixir"] : ITEMS;
+function shopOver(s) {
+  for (const p of living(s)) for (const i of s.buy[p.id] ?? []) {
+    p.gold -= CFG.items[i];
+    if (i === "elixir") heal(p, 1);
+    else p.items.push(i);
+  }
+  s.buy = {};
+}
 function award(p, n) {
   p.glory += n;
 }
@@ -476,6 +517,11 @@ function hurt(s, id, n, ev, shields) {
   }
   if (p.char === "knight" && p.freeHit) {
     p.freeHit = false;
+    ev.push({ k: "armor", who: p.id });
+    n--;
+  }
+  if (n > 0 && has(p, "armor")) {
+    drop(p, "armor");
     ev.push({ k: "armor", who: p.id });
     n--;
   }
@@ -545,25 +591,22 @@ function startFloor(s, now) {
   enter(s, "intro", now);
 }
 var DANGER = {
-  road: [["treasure", 16], ["trapped", 26], ["trap", 24], ["monster", 26], ["empty", 8]],
-  halls: [["treasure", 14], ["trapped", 30], ["trap", 28], ["monster", 22], ["empty", 6]],
-  lair: [["treasure", 12], ["trapped", 32], ["trap", 24], ["monster", 28], ["empty", 4]]
+  road: [["treasure", 16], ["trapped", 26], ["trap", 24], ["monster", 26]],
+  halls: [["treasure", 14], ["trapped", 30], ["trap", 28], ["monster", 22]],
+  lair: [["treasure", 12], ["trapped", 32], ["trap", 24], ["monster", 28]]
 };
-var MOOD = {
-  calm: { safe: [["treasure", 44], ["shrine", 22], ["empty", 34]], odds: { treasure: 1, trapped: 0.6, trap: 0.5, monster: 0.5, empty: 4 } },
-  rich: { safe: [["treasure", 78], ["shrine", 10], ["empty", 12]], odds: { trapped: 1.8, trap: 1.1, monster: 1.4, empty: 0 } }
-};
+var MOOD = { calm: { treasure: 4, trapped: 0.8, trap: 0.7, monster: 0.7 }, rich: { treasure: 0.5, trapped: 1.4 } };
+var isRich = (s) => (s.stop === 1 || s.stop === 2) && !!s.route && s.route !== s.calm;
 function makeDoors(s, count, mood) {
-  const m = mood && MOOD[mood], odds = DANGER[s.themes[s.floor]].map(([r, w]) => [r, w * (m?.odds[r] ?? 1)]);
-  if (mood === "calm") odds.push(["shrine", 14]);
+  const odds = DANGER[s.themes[s.floor]].map(([r, w]) => [r, w * (mood ? MOOD[mood][r] ?? 1 : 1)]);
   let kinds;
   do {
-    kinds = [weighted(s, m?.safe ?? [["treasure", 52], ["shrine", 20], ["empty", 28]])];
+    kinds = ["treasure"];
     while (kinds.length < count) {
       const k = weighted(s, odds);
       if (kinds.filter((x) => x === k).length < 2) kinds.push(k);
     }
-  } while (!kinds.some((k) => FACTS[k].includes("gold")) || !kinds.some((k) => FACTS[k].includes("blood")));
+  } while (!kinds.some((k) => FACTS[k].includes("blood")));
   if (s.force) kinds.fill(s.force);
   const marks = shuffle(s, [...MARKS]).slice(0, count);
   return shuffle(s, kinds).map((room, i) => ({ room, mark: marks[i] }));
@@ -576,12 +619,12 @@ function dealClues(s, g) {
     const door = (start + i) % D.length;
     const decoy = decoys[i];
     if (decoy) {
-      const f = pick(s, FACTS[decoy.room]), flip = { gold: "nogold", nogold: "gold", blood: "safe", safe: "blood" };
+      const f = pick(s, FACTS[decoy.room]), flip = { gold: "nogold", nogold: "gold", blood: "quiet", quiet: "blood" };
       p.clue = { door, mark: on[door], about: twin(decoy.mark), fact: flip[f] };
       return;
     }
     const others = D.map((_, k2) => k2).filter((k2) => k2 !== door), low = Math.min(...others.map((k2) => used[k2])), k = pick(s, others.filter((x) => used[x] === low));
-    p.clue = { door, mark: on[door], about: on[k], fact: told[k][used[k]++ % 2] };
+    p.clue = { door, mark: on[door], about: on[k], fact: told[k][used[k]++ % told[k].length] };
   });
 }
 function startStop(s, now) {
@@ -595,7 +638,7 @@ function startStop(s, now) {
     p.notes = [];
   }
   const mid = s.stop === 1 || s.stop === 2, r = s.route ?? "A", loc = s.stop === 0 ? "s0" : s.stop === 3 ? "s3" : r.toLowerCase() + s.stop;
-  s.groups = [{ id: "A", loc, players: s.players.map((p) => p.id), doors: makeDoors(s, living(s).length >= 4 ? CFG.doors.many : CFG.doors.few, mid ? r === s.calm ? "calm" : "rich" : void 0), votes: {}, winner: null, tied: [], vanguard: null, fights: {}, powers: {}, pre: [], ev: [] }];
+  s.groups = [{ id: "A", loc, players: s.players.map((p) => p.id), doors: makeDoors(s, living(s).length >= 4 ? CFG.doors.many : CFG.doors.few, mid ? r === s.calm ? "calm" : "rich" : void 0), votes: {}, winner: null, tied: [], vanguard: null, seals: [], fights: {}, powers: {}, pre: [], ev: [] }];
   s.groups.forEach((g) => dealClues(s, g));
   enter(s, "clues", now);
 }
@@ -667,7 +710,7 @@ function resolveRooms(s) {
     };
     const van = L.find((p) => p.id === g.vanguard)?.id ?? null;
     if (L.length) {
-      if (room === "treasure" || room === "trapped") L.forEach((p) => gold(p, CFG.gold.treasure + (p.id === van ? CFG.gold.vanguardBonus : 0)));
+      if (room === "treasure" || room === "trapped") L.forEach((p) => gold(p, CFG.gold.treasure + (isRich(s) ? CFG.gold.richBonus : 0) + (has(p, "sack") ? CFG.shop.sack : 0) + (p.id === van ? CFG.gold.vanguardBonus : 0)));
       if (room === "trapped") g.ev.push({ k: "sprung" }), hurt(s, van ?? pick(s, L).id, 1, g.ev, shields);
       if (room === "trap") {
         const first = van ?? pick(s, L).id, rest = L.filter((p) => p.id !== first);
@@ -678,7 +721,7 @@ function resolveRooms(s) {
         for (const p of L) g.fights[p.id] ??= true;
         const U = usePowers(s, L.filter((p) => g.powers[p.id])), gone = U("thief"), R = L.filter((p) => !gone.includes(p));
         const F = R.filter((p) => g.fights[p.id]), S = R.filter((p) => !g.fights[p.id]), song = U("bard").length;
-        const might = F.reduce((a, p) => a + (U("scout").includes(p) ? CFG.power.scoutHit : 1) + song, 0);
+        const might = F.reduce((a, p) => a + (U("scout").includes(p) ? CFG.power.scoutHit : 1) + (has(p, "sword") ? CFG.shop.sword : 0) + song, 0);
         g.beaten = might >= needed(R.length);
         const fell = () => g.ev.push({ k: "monster", ok: g.beaten, n: F.length }), harm = guarded(s, U, g.ev, shields);
         L.forEach((p) => g.ev.push(g.powers[p.id] ? { k: "power", by: p.id, act: p.char } : { k: g.fights[p.id] ? "fights" : "sneaks", who: p.id }));
@@ -708,11 +751,6 @@ function resolveRooms(s) {
           if (p.alive) gold(p, song * CFG.power.bardGold);
         });
         harm.end();
-      }
-      if (room === "shrine") {
-        const m = Math.min(...L.map((p) => p.hearts));
-        const t = pick(s, L.filter((p) => p.hearts === m));
-        if (heal(t, 1)) g.ev.push({ k: "heart", who: t.id });
       }
     }
     const harmed = g.ev.slice(before).some((e) => e.k === "hit");
@@ -804,7 +842,7 @@ function resolveBoss(s) {
       if (a === "loot") p.gold += CFG.gold.loot;
       continue;
     }
-    const n = (a === "strong" ? 2 : a === "power" && p.char === "scout" ? CFG.power.scoutHit : 1) + song;
+    const n = (a === "strong" ? 2 : a === "power" && p.char === "scout" ? CFG.power.scoutHit : 1) + (has(p, "sword") ? CFG.shop.sword : 0) + song;
     if (a === "strong") p.gold -= CFG.gold.strongStrike;
     b.ev.push({ k: "did", who: p.id, act: a === "power" ? "strike" : a, n });
     b.hp -= n;
@@ -899,7 +937,11 @@ function wipe(s, now) {
 function advance(s, now) {
   switch (s.phase) {
     case "roles":
-      return startFloor(s, now);
+      s.buy = {};
+      return enter(s, "shop", now);
+    case "shop":
+      shopOver(s);
+      return s.campDone ? beginBoss(s, now) : startFloor(s, now);
     case "intro":
       return startStop(s, now);
     case "fork": {
@@ -914,7 +956,9 @@ function advance(s, now) {
     case "vote": {
       for (const o of s.offers) if (o.status === "open") o.status = "no";
       for (const g of s.groups) {
-        const c = g.doors.map((_, i) => Object.values(g.votes).filter((v) => v === i).length), m = Math.max(...c);
+        g.seals = g.seals.filter((id) => g.votes[id] !== void 0);
+        g.seals.forEach((id) => drop(P(s, id), "seal"));
+        const c = g.doors.map((_, i) => Object.entries(g.votes).reduce((a, [id, v]) => a + (v === i ? g.seals.includes(id) ? 2 : 1 : 0), 0)), m = Math.max(...c);
         const top = c.flatMap((n, i) => n === m ? [i] : []);
         if (top.length === 1) g.winner = top[0];
         else {
@@ -950,7 +994,8 @@ function advance(s, now) {
         if (c === "hearts") heal(p, 1);
         else p.gold += CFG.gold.campGold;
       });
-      return beginBoss(s, now);
+      s.buy = {};
+      return enter(s, "shop", now);
     }
     case "bossIntro":
       return enter(s, "bossPick", now);
@@ -1011,7 +1056,10 @@ function hostIntent(s, i, now) {
       s.themes = themesFor(s.floors);
       for (const p of shuffle(s, s.players)) if (!p.char) p.char = pick(s, CHARS.filter((c) => charFree(s, p.id, c)));
       shuffle(s, s.players).slice(0, s.players.length >= CFG.players.twoServantsFrom ? 2 : 1).forEach((p) => p.loyalty = "servant");
-      s.players.forEach((p) => p.hearts = CFG.hearts.start);
+      s.players.forEach((p) => {
+        p.hearts = CFG.hearts.start;
+        p.gold = CFG.gold.start;
+      });
       return enter(s, "roles", now);
     case "floors":
       if (s.phase !== "lobby" || ![1, 2, 3].includes(i.n)) no("phase");
@@ -1101,6 +1149,26 @@ function playerIntent(s, id, i) {
       if (!CHARS.includes(i.char) || !charFree(s, id, i.char)) no("taken");
       p.char = i.char;
       return;
+    case "name":
+      need("lobby");
+      p.name = cleanName(s, i.name, id);
+      return;
+    case "buy": {
+      need("shop");
+      alive();
+      const L = i.items, ok = stock(s);
+      if (!Array.isArray(L) || L.length > CFG.shop.perVisit || new Set(L).size !== L.length || L.some((x) => !ok.includes(x) || has(p, x)) || L.includes("elixir") && p.hearts >= CFG.hearts.max) no("bad");
+      if (L.reduce((a, x) => a + CFG.items[x], 0) > p.gold) no("gold");
+      s.buy[id] = [...L];
+      return;
+    }
+    case "seal":
+      need("vote");
+      alive();
+      if (!g || !has(p, "seal")) no("uses");
+      g.seals = g.seals.filter((x) => x !== id);
+      if (i.on === true) g.seals.push(id);
+      return;
     case "lang":
       if (!LANG_IDS.includes(i.lang)) no("bad");
       p.lang = i.lang;
@@ -1161,9 +1229,10 @@ function playerIntent(s, id, i) {
       need("talk");
       alive();
       door(i.door);
-      if (p.char !== "scout" || p.uses < 1) no("uses");
+      if (peeks(p) < 1) no("uses");
       const r = g.doors[i.door].room;
-      p.uses--;
+      if (p.char === "scout" && p.uses > 0) p.uses--;
+      else drop(p, "lantern");
       p.notes.push({ kind: "peek", door: i.door, room: r });
       return;
     }
@@ -1236,15 +1305,15 @@ function playerIntent(s, id, i) {
     case "spoils": {
       need("spoils");
       lead();
-      let sum = 0;
+      let sum2 = 0;
       const r = {};
       for (const q of living(s)) {
         const n = i.split[q.id] ?? 0;
         if (!Number.isInteger(n) || n < 0 || n > CFG.spoils.maxEach) no("bad");
         r[q.id] = n;
-        sum += n;
+        sum2 += n;
       }
-      if (sum !== spoilsPot(s)) no("bad");
+      if (sum2 !== spoilsPot(s)) no("bad");
       s.split = r;
       return;
     }
@@ -1283,6 +1352,7 @@ function viewFor(s, viewer, now) {
       winner: g.winner,
       tied: at === "tie" || at === "tally" ? g.tied : [],
       vanguard: g.vanguard ?? (s.phase === "act" && s.vanguardPick && g.players.includes(s.vanguardPick) ? s.vanguardPick : null),
+      seals: ["tally", "tie", "act", "opening", "reveal"].includes(at) ? g.seals : [],
       votes: ["tally", "tie", "act", "opening", "reveal"].includes(at) ? g.votes : null,
       room: shown || entering ? seen : monster ? "monster" : null,
       marks: shown || entering ? g.doors.map((d) => d.mark) : null,
@@ -1326,6 +1396,7 @@ function viewFor(s, viewer, now) {
     hist: s.hist,
     heartsLost: s.heartsLost,
     boss: s.boss && { kind: s.boss.kind, hp: s.boss.hp, max: s.boss.max, extra: s.boss.extra, round: s.boss.round, dead: s.boss.dead, ev: s.phase === "bossReveal" ? s.boss.ev : [], choice: s.phase === "bossReveal" ? s.boss.choice : null, reward: s.boss.dead },
+    shop: s.phase === "shop" ? stock(s) : [],
     camp: s.campDone,
     pot: s.phase === "spoils" ? spoilsPot(s) : 0,
     spoils: s.phase === "bank" || s.phase === "scores" ? s.split : null,
@@ -1357,6 +1428,10 @@ function viewFor(s, viewer, now) {
       idle: s.phase === "act" && !canAct(s, me),
       live: s.phase === "vote" && me.char === "bard" && me.alive ? mg?.votes ?? null : null,
       // The bard watches the vote as it happens.
+      items: me.items,
+      bought: s.buy[me.id] ?? null,
+      seal: s.phase === "vote" && !!mg?.seals.includes(me.id),
+      peeks: peeks(me),
       boss: s.boss?.choice[me.id] ?? null,
       bank: s.bank[me.id] ?? null,
       ready: s.ready.includes(me.id),
@@ -1424,8 +1499,8 @@ async function handle(db, q, clock = Date.now) {
         await new Promise((r) => setTimeout(r, 15 + rand(60)));
         continue;
       }
-      await db.ping(code, s.v);
-    }
+      void db.ping(code, s.v);
+    } else if (q.op === "sync" && q.v === old) return { same: true, now: clock() };
     return { ...q.op === "join" ? { token } : {}, ...error ? { error } : {}, view: viewFor(s, who, clock()) };
   }
   return { error: "net" };
@@ -1454,9 +1529,13 @@ var store = {
     return (await r.json()).length === 1;
   },
   // Only a version number is broadcast. Each device then asks for its own view.
-  async ping(code, v) {
-    await fetch(`${URL_}/realtime/v1/api/broadcast`, { method: "POST", headers: H, body: JSON.stringify({ messages: [{ topic: `room:${code}`, event: "v", payload: { v }, private: false }] }) }).catch(() => {
+  // It goes out after the answer, so nobody waits for it.
+  ping(code, v) {
+    const sent = fetch(`${URL_}/realtime/v1/api/broadcast`, { method: "POST", headers: H, body: JSON.stringify({ messages: [{ topic: `room:${code}`, event: "v", payload: { v }, private: false }] }) }).then(() => {
+    }, () => {
     });
+    if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(sent);
+    else return sent;
   }
 };
 var C = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,apikey,authorization", "access-control-allow-methods": "POST,OPTIONS", "content-type": "application/json", "cache-control": "no-store" };

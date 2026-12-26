@@ -1,1 +1,1 @@
-export default { reactStrictMode: true, devIndicators: false, outputFileTracingRoot: import.meta.dirname };
+export default { reactStrictMode: true, devIndicators: false, outputFileTracingRoot: import.meta.dirname, headers: async () => [{ source: '/voice/:path*', headers: [{ key: 'cache-control', value: 'public, max-age=86400, stale-while-revalidate=2592000' }] }] };

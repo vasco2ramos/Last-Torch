@@ -1,12 +1,14 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { View, PubPlayer } from '../engine/view';
-import type { Intent, Room, Fact, Char, Theme } from '../engine/types';
+import type { Intent, Item, Room, Fact, Char, Theme } from '../engine/types';
+import { SCENES } from '../engine/pace';
 import { CFG } from '../engine/config';
 import { CHARS, ROOMS, ALL_FACTS } from '../engine/core';
-import { tr, factText, factShort, noteText, doorName, placeName, floorName, charName, charText, charGoal, roomName, errorText, bossName, bossText, LANGS, evText, powerName, powerText } from '../i18n';
-import { HeroPic, Hearts, Gold, Fuse, Sprite, Icon, useClock } from './bits';
+import { tr, factText, factShort, noteText, doorName, placeName, floorName, charName, charText, charGoal, roomName, errorText, bossName, bossText, LANGS, evText, powerName, powerText, itemName, itemText } from '../i18n';
+import { HeroPic, Hearts, Gold, Fuse, Sprite, Icon, useClock, useStable } from './bits';
 import { markSprite } from '../art/marks';
+import { itemSprite } from '../art/items';
 import { Scene } from './Scene';
 import { shown, secs, steps } from '../art/timeline';
 
@@ -14,7 +16,7 @@ export type Send = (i: Intent) => Promise<string | null>;
 const GOAL: Record<Char, number> = { knight: CFG.knight.perHeart, healer: CFG.healer.perHeart, thief: CFG.thief.perRob, scout: CFG.scout.perGuess, merchant: CFG.merchant.perDeal, bard: CFG.bard.perRoom };
 
 export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: () => number; page?: boolean; peek?: boolean }) {
-  useClock(250);
+  useClock(SCENES.includes(v.phase) || v.phase === 'finale' ? 250 : 0);
   const me = v.me!, l = me.lang, t = tr(l), pub = v.players.find(p => p.id === me.id)!, name = (id: string) => v.players.find(p => p.id === id)?.name ?? '';
   const [err, setErr] = useState<string | null>(null);
   const go = async (i: Intent) => { const e = await send(i); setErr(e); if (e) setTimeout(() => setErr(null), 2600); };
@@ -24,14 +26,17 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
   const mates = v.players.filter(p => p.alive && g?.players.includes(p.id) && p.id !== me.id), leadName = v.leader ? name(v.leader) : '';
   const key = `${v.phase}-${v.floor}-${v.stop}-${v.boss?.round ?? 0}`;
   const look = (children?: ReactNode) => <><Scene v={v} now={now} /><div className="mid" style={{ margin: 0 }}>{children}</div></>;
-  const ReadyBtn = ({ label }: { label?: string }) => <div className="foot"><button className="b go" disabled={me.ready} onClick={() => go({ t: 'ready' })}>{me.ready ? t('readyDone') : label ?? t('ready')}</button></div>;
-  const Doors = ({ on, pick, only }: { on: number | null; pick: (i: number) => void; only?: number[] }) => <div className={'doors ' + th}>{Array.from({ length: g!.doors }, (_, i) => <button key={i} className={'b dr' + (on === i ? ' on' : '')} disabled={only && !only.includes(i)} onClick={() => pick(i)}><strong>{i + 1}</strong><span className="small">{doorName(l, th, g!.loc, i)}</span></button>)}</div>;
-  const People = ({ list, on, pick, sub, off }: { list: PubPlayer[]; on: string | null; pick: (id: string) => void; sub?: (p: PubPlayer) => ReactNode; off?: (p: PubPlayer) => boolean }) => <div className="ppl">{list.map(p => <button key={p.id} className={'b pp' + (on === p.id ? ' on' : '')} disabled={off?.(p)} onClick={() => pick(p.id)}><HeroPic c={p.char!} k={1.6} /><span>{p.name}</span>{sub?.(p)}</button>)}</div>;
+  const ReadyBtn = useStable(({ label }: { label?: string }) => <div className="foot"><button className="b go" disabled={me.ready} onClick={() => go({ t: 'ready' })}>{me.ready ? t('readyDone') : label ?? t('ready')}</button></div>);
+  const Doors = useStable(({ on, pick, only }: { on: number | null; pick: (i: number) => void; only?: number[] }) => <div className={'doors ' + th}>{Array.from({ length: g!.doors }, (_, i) => <button key={i} className={'b dr' + (on === i ? ' on' : '')} disabled={only && !only.includes(i)} onClick={() => pick(i)}><strong>{i + 1}</strong><span className="small">{doorName(l, th, g!.loc, i)}</span></button>)}</div>);
+  const People = useStable(({ list, on, pick, sub, off }: { list: PubPlayer[]; on: string | null; pick: (id: string) => void; sub?: (p: PubPlayer) => ReactNode; off?: (p: PubPlayer) => boolean }) => <div className="ppl">{list.map(p => <button key={p.id} className={'b pp' + (on === p.id ? ' on' : '')} disabled={off?.(p)} onClick={() => pick(p.id)}><HeroPic c={p.char!} k={1.6} /><span>{p.name}</span>{sub?.(p)}</button>)}</div>);
 
-  const Power = ({ on, go }: { on: boolean; go: () => void }) => <button className={'b opt pw' + (on ? ' on' : '')} onClick={go}><b>★ {powerName(l, pub.char!)}</b><small>{powerText(l, pub.char!)} {t('once', { g: CFG.power.glory })}</small></button>;
+  const Power = useStable(({ on, go }: { on: boolean; go: () => void }) => <button className={'b opt pw' + (on ? ' on' : '')} onClick={go}><b>★ {powerName(l, pub.char!)}</b><small>{powerText(l, pub.char!)} {t('once', { g: CFG.power.glory })}</small></button>);
+
+  const items = me.items.length > 0 && <Items list={me.items} l={l} t={t} />;
 
   let body: ReactNode = null;
   if (v.phase === 'lobby') body = <>
+    <NameField key={pub.name} name={pub.name} go={go} t={t} />
     <h2>{t('pickChar')}</h2>
     <div className="chars">{CHARS.map(c => { const others = v.players.filter(p => p.id !== me.id).map(p => p.char), taken = others.includes(c) && !CHARS.every(k => others.includes(k)); return <button key={c} className={'b pp' + (pub.char === c ? ' on' : '')} disabled={taken} onClick={() => go({ t: 'char', char: c })}><HeroPic c={c} k={2.2} /><span>{charName(l, c)}</span>{taken && <span className="small">{t('taken')}</span>}</button>; })}</div>
     {pub.char && <div className="panel"><b className="gold">{charName(l, pub.char)}</b><p>{charText(l, pub.char)}</p><p><b className="gold">{t('inFights')}: {powerName(l, pub.char)}.</b> {powerText(l, pub.char)}</p><p className="dim small">{charGoal(l, pub.char, GOAL[pub.char])}</p></div>}
@@ -50,6 +55,8 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
   else if (v.phase === 'reveal' || v.phase === 'bossReveal') { const s = secs(v, now()), mine = steps(v).filter(x => s >= x.at && [x.ev.who, x.ev.to, x.ev.by].includes(me.id) && !['open', 'did', 'power'].includes(x.ev.k)).slice(-4); body = look(<>{mine.map((x, i) => <p key={i} className={x.ev.k === 'hit' || x.ev.k === 'death' ? '' : 'gold'}>{evText(l, x.ev, name)}</p>)}</>); }
   else if (v.phase === 'bossIntro') body = look(<><p className="gold">{bossName(l, v.boss!.kind)}</p><p>{bossText(l, v.boss!.kind)}</p></>);
   else if (!st.alive) body = <div className="mid g"><HeroPic c={pub.char!} k={4} live={false} /><h2>{t('ghost')}</h2>{v.phase === 'act' || v.phase === 'bossPick' ? <><p>{t('ghostBet')}</p><div style={{ width: '100%' }}><People list={v.players.filter(p => p.alive)} on={me.bet} pick={to => go({ t: 'bet', to })} /></div></> : <p>{t(v.floor === v.floors - 1 ? 'ghostLast' : 'ghostWait')}</p>}</div>;
+  else if (v.phase === 'shop') body = me.bought ? look(<><p>{t(me.bought.length ? 'bought' : 'boughtNone')}</p>{me.bought.map(i => <div key={i} className="row"><Sprite px={itemSprite(i)} k={3} /><b className="gold">{itemName(l, i)}</b></div>)}<p className="dim">{t('readyDone')}</p></>)
+    : <Shop key={key} v={v} gold={pub.gold} full={pub.hearts >= CFG.hearts.max} l={l} go={go} t={t} />;
   else if (v.phase === 'fork') body = <><div><h2>{t('t_fork')}</h2><p className="dim">{t('forkHint')}</p></div><div className="opts">{(['A', 'B'] as const).map(x => { const calm = v.fork!.calm === x; return <button key={x} className={'b opt' + (v.fork!.mine === x ? ' on' : '')} onClick={() => go({ t: 'path', to: x })}><b>{x}: {placeName(l, th, x.toLowerCase() + '1')}</b><small>{t(calm ? 'calm' : 'rich')}. {t(calm ? 'calmT' : 'richT')}</small></button>; })}</div>{v.fork!.mine && <p className="dim">{t('chosen')}</p>}</>;
   else if (v.phase === 'clues' || v.phase === 'talk') {
     const talk = v.phase === 'talk', inc = me.offers.filter(o => o.to === me.id), out = me.offers.find(o => o.from === me.id);
@@ -59,7 +66,8 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
       <Secret key={key.replace(/^\w+/, '')} label={t('clue')} show={t('secretShow')} hide={t('secretHide')} open={peek}>{me.clue && <><span className="piece"><Sprite px={markSprite(me.clue.mark)} k={6} title="?" /><span>{t('youSaw', { d: me.clue.door + 1 })}</span></span><span className="piece"><Sprite px={markSprite(me.clue.about)} k={6} title="?" /><span><span className="dim small">{t('youKnow')}</span><br />{factText(l, me.clue.fact)}</span></span></>}{servant && <span className="small" style={{ display: 'block', marginTop: 10 }}>{t('sees')}{'\n'}{servant}</span>}</Secret>
       {me.notes.map((n, i) => <p key={i} className="gold">{noteText(l, n)}</p>)}
       {inc.map(o => <div key={o.id} className="panel col"><p>{o.status === 'yes' ? t('promised', { n: o.amt, d: o.door + 1 }) : t('offerIn', { p: name(o.from), n: o.amt, d: o.door + 1 })}</p>{o.status === 'open' && <div className="row"><button className="b go" onClick={() => go({ t: 'answer', id: o.id, yes: true })}>{t('accept')}</button><button className="b" onClick={() => go({ t: 'answer', id: o.id, yes: false })}>{t('decline')}</button></div>}</div>)}
-      {talk && pub.char === 'scout' && me.uses > 0 && <div className="panel col"><b>{t('peekAsk')} <span className="dim small">{t('usesLeft', { n: me.uses })}</span></b><div className="row">{Array.from({ length: g!.doors }, (_, i) => <button key={i} className="b" onClick={() => go({ t: 'peek', door: i })}>{i + 1}</button>)}</div></div>}
+      {items}
+      {talk && me.peeks > 0 && <div className="panel col"><b>{t('peekAsk')} <span className="dim small">({me.peeks})</span></b><div className="row">{Array.from({ length: g!.doors }, (_, i) => <button key={i} className="b" onClick={() => go({ t: 'peek', door: i })}>{i + 1}</button>)}</div></div>}
       {talk && pub.char === 'merchant' && (out ? <p className="gold">{t(out.status === 'yes' ? 'offerYes' : out.status === 'no' ? 'offerNo' : 'offerWait', { p: name(out.to) })}</p> : pub.gold < 1 ? <p className="dim">{t('noGold')}</p> : <Offer key={key} v={v} l={l} doors={g!.doors} mates={mates} gold={pub.gold} go={go} People={People} />)}
       {talk && v.hasBots && me.said < 3 && <Say key={me.said} l={l} doors={g!.doors} go={go} />}
       <ReadyBtn />
@@ -70,6 +78,7 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
     {me.offers.filter(o => o.to === me.id && o.status === 'open').map(o => <div key={o.id} className="panel col"><p>{t('offerIn', { p: name(o.from), n: o.amt, d: o.door + 1 })}</p><div className="row"><button className="b go" onClick={() => go({ t: 'answer', id: o.id, yes: true })}>{t('accept')}</button><button className="b" onClick={() => go({ t: 'answer', id: o.id, yes: false })}>{t('decline')}</button></div></div>)}
     {me.notes.map((n, i) => <p key={i} className="gold">{noteText(l, n)}</p>)}
     <Doors on={me.vote} pick={d => go({ t: 'vote', door: d })} />
+    {(me.seal || me.items.includes('seal')) && <button className={'b opt pw' + (me.seal ? ' on' : '')} aria-pressed={me.seal} onClick={() => go({ t: 'seal', on: !me.seal })}><span className="row"><Sprite px={itemSprite('seal')} k={2} /><b>{t(me.seal ? 'sealOn' : 'sealAsk')}</b></span>{!me.seal && <small>{itemText(l, 'seal')}</small>}</button>}
     {me.vote !== null && <p className="dim">{t('voted', { d: me.vote + 1 })}</p>}
     {me.live && <div className="panel col"><b>{t('bardLive')}</b>{Object.keys(me.live).filter(id => id !== me.id).length ? <div className="ppl">{mates.filter(p => me.live![p.id] !== undefined).map(p => <span key={p.id} className="pp lv"><HeroPic c={p.char!} k={1.4} /><span>{p.name}</span><b className="gold">{me.live![p.id] + 1}</b></span>)}</div> : <p className="dim">{t('bardNone')}</p>}</div>}</>; }
   else if (v.phase === 'tie') body = lead && g!.tied.length ? <><h2>{t('tieAsk')}</h2><Doors on={null} only={g!.tied} pick={d => go({ t: 'tie', door: d })} /></> : look(<><p>{t('tieWait', { p: leadName })}</p></>);
@@ -88,9 +97,9 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
       {!lead && (c === 'merchant' || c === 'bard' || ((c === 'healer' || c === 'thief') && me.uses < 1)) && <p className="dim">{t('noAct')}</p>}
       <ReadyBtn label={t('done')} /></>;
   }
-  else if (v.phase === 'monster') body = g?.room === 'monster' ? <><Scene v={v} now={now} /><div><h2>{t('fightAsk')}</h2><p className="dim">{t(g.need < 2 ? 'fightNone' : 'fightNeed', { n: g.need })}</p></div><div className="opts"><button className={'b opt' + (me.fight === true && !me.powerOn ? ' on' : '')} onClick={() => go({ t: 'fight', yes: true })}><b>{t('fight')}</b><small>{t('fightT', { a: CFG.monster.allFight })}</small></button><button className={'b opt' + (me.fight === false ? ' on' : '')} onClick={() => go({ t: 'fight', yes: false })}><b>{t('sneak')}</b><small>{t('sneakT', { s: CFG.monster.loneSneak })}</small></button>{(me.power || me.powerOn) && <Power on={me.powerOn} go={() => go({ t: 'power' })} />}</div>{me.fight !== null && <p className="dim">{t('chosen')}</p>}</> : null;
+  else if (v.phase === 'monster') body = g?.room === 'monster' ? <><Scene v={v} now={now} /><div><h2>{t('fightAsk')}</h2><p className="dim">{t(g.need < 2 ? 'fightNone' : 'fightNeed', { n: g.need })}</p></div><div className="opts"><button className={'b opt' + (me.fight === true && !me.powerOn ? ' on' : '')} onClick={() => go({ t: 'fight', yes: true })}><b>{t('fight')}</b><small>{t('fightT', { a: CFG.monster.allFight })}</small></button><button className={'b opt' + (me.fight === false ? ' on' : '')} onClick={() => go({ t: 'fight', yes: false })}><b>{t('sneak')}</b><small>{t('sneakT', { s: CFG.monster.loneSneak })}</small></button>{(me.power || me.powerOn) && <Power on={me.powerOn} go={() => go({ t: 'power' })} />}</div>{me.fight !== null && <p className="dim">{t('chosen')}</p>}{items}</> : null;
   else if (v.phase === 'camp') body = lead ? <><h2>{t('campAsk')}</h2><div className="opts"><button className="b opt" onClick={() => go({ t: 'camp', pick: 'hearts' })}><Sprite px={Icon.heart} k={4} /><b>{t('campHearts')}</b></button><button className="b opt" onClick={() => go({ t: 'camp', pick: 'gold' })}><Sprite px={Icon.coin} k={4} /><b>{t('campGold')}</b></button></div></> : look(<><p>{t('leaderPicks', { p: leadName })}</p></>);
-  else if (v.phase === 'bossPick') body = <><div><h2>{bossName(l, v.boss!.kind)}</h2><p className="dim">{bossText(l, v.boss!.kind)}</p><p>{t('bossAsk', { n: v.boss!.round, m: CFG.boss.rounds })}</p></div><div className="opts">{(['strike', 'strong', 'guard', 'loot'] as const).map(a => <button key={a} className={'b opt' + (me.boss === a ? ' on' : '')} disabled={a === 'strong' && pub.gold < CFG.gold.strongStrike} onClick={() => go({ t: 'boss', act: a })}><b>{t(a)}</b><small>{t((a + 'T') as 'strikeT')}</small></button>)}{(me.power || me.boss === 'power') && <Power on={me.boss === 'power'} go={() => go({ t: 'power' })} />}</div>{me.boss && <p className="dim">{t('chosen')}</p>}</>;
+  else if (v.phase === 'bossPick') body = <><div><h2>{bossName(l, v.boss!.kind)}</h2><p className="dim">{bossText(l, v.boss!.kind)}</p><p>{t('bossAsk', { n: v.boss!.round, m: CFG.boss.rounds })}</p></div><div className="opts">{(['strike', 'strong', 'guard', 'loot'] as const).map(a => <button key={a} className={'b opt' + (me.boss === a ? ' on' : '')} disabled={a === 'strong' && pub.gold < CFG.gold.strongStrike} onClick={() => go({ t: 'boss', act: a })}><b>{t(a)}</b><small>{t((a + 'T') as 'strikeT')}</small></button>)}{(me.power || me.boss === 'power') && <Power on={me.boss === 'power'} go={() => go({ t: 'power' })} />}</div>{me.boss && <p className="dim">{t('chosen')}</p>}{items}</>;
   else if (v.phase === 'spoils') body = lead ? <Spoils v={v} go={go} t={t} /> : look(<><p>{t('leaderPicks', { p: leadName })}</p></>);
   else if (v.phase === 'bank') body = me.bank ? look(<><p>{t('readyDone')}</p></>) : <Bank key={key} pub={pub} go={go} t={t} />;
 
@@ -100,6 +109,20 @@ export function Phone({ v, send, now, page, peek }: { v: View; send: Send; now: 
     <main>{v.paused !== null && <p className="gold">{t('paused')}</p>}{body}</main>
     {err && <div className="toast" role="alert">{errorText(l, err)}</div>}
   </div>;
+}
+function NameField({ name, go, t }: { name: string; go: Go; t: Tt }) {
+  const [n, set] = useState(name), ok = n.trim() && n.trim() !== name;
+  return <form className="col" style={{ gap: 6 }} onSubmit={e => { e.preventDefault(); if (ok) go({ t: 'name', name: n.trim() }); }}><label className="col" style={{ gap: 6, textAlign: 'left' }}><b style={{ fontSize: 32, alignSelf: 'flex-start' }}>{t('name')}</b><span className="row" style={{ flexWrap: 'nowrap', width: '100%', alignSelf: 'stretch' }}><input className="t" style={{ flex: 1, minWidth: 0 }} value={n} maxLength={12} autoComplete="off" autoCapitalize="words" enterKeyHint="done" onFocus={e => e.target.select()} onChange={e => set(e.target.value)} /><button className="b go" disabled={!ok}>{t('nameSave')}</button></span></label><span className="dim small">{t('nameHint')}</span></form>;
+}
+function Items({ list, l, t }: { list: Item[]; l: View['lang']; t: Tt }) {
+  const [on, set] = useState<Item | null>(null);
+  return <div className="items"><span className="dim small">{t('yourItems')}</span><div className="row">{list.map(i => <button key={i} className={'b sm it' + (on === i ? ' on' : '')} aria-expanded={on === i} onClick={() => set(on === i ? null : i)}><Sprite px={itemSprite(i)} k={2} />{itemName(l, i)}</button>)}</div>{on && list.includes(on) && <p className="small">{itemText(l, on)}</p>}</div>;
+}
+function Shop({ v, gold, full, l, go, t }: { v: View; gold: number; full: boolean; l: View['lang']; go: Go; t: Tt }) {
+  const me = v.me!, [m, set] = useState<Item[]>([]), cost = m.reduce((a, i) => a + CFG.items[i], 0), rest = gold - cost;
+  return <><div><h2>{t('t_shop')}</h2><p className="dim">{t('shopHint', { n: CFG.shop.perVisit })}</p></div>
+    <div className="opts">{v.shop.map(i => { const on = m.includes(i), own = me.items.includes(i), off = !on && (own || m.length >= CFG.shop.perVisit || CFG.items[i] > rest || (i === 'elixir' && full)); return <button key={i} className={'b opt si' + (on ? ' on' : '')} disabled={off} aria-pressed={on} onClick={() => set(on ? m.filter(x => x !== i) : [...m, i])}><Sprite px={itemSprite(i)} k={3} /><span><b>{itemName(l, i)}</b><small>{own ? t('owned') : itemText(l, i)}</small></span><Gold n={CFG.items[i]} /></button>; })}</div>
+    <div className="foot stick">{cost > 0 && <p className="dim" style={{ textAlign: 'center', marginBottom: 6 }}>{t('goldLeft', { n: rest })}</p>}<button className="b go" onClick={() => go({ t: 'buy', items: m })}>{cost ? t('buy', { n: cost }) : t('keepGold')}</button></div></>;
 }
 function Secret({ label, show, hide, children, open }: { label: string; show: string; hide: string; children: ReactNode; open?: boolean }) {
   const [on, set] = useState(false); const vis = on || open;

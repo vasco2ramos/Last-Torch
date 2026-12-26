@@ -1,7 +1,7 @@
 import { createGame, addPlayer, play, tick, viewFor, Rule, LANG_IDS, type State, type Intent, type Lang } from '../src/engine';
 export type Row = { code: string; v: number; state: State; tokens: Record<string, string> };
-export type Store = { get(code: string): Promise<Row | null>; insert(r: Row): Promise<boolean>; swap(r: Row, oldV: number): Promise<boolean>; ping(code: string, v: number): Promise<void> };
-export type Req = { op: 'create' | 'join' | 'sync' | 'do'; code?: string; token?: string; name?: string; lang?: Lang; intent?: Intent };
+export type Store = { get(code: string): Promise<Row | null>; insert(r: Row): Promise<boolean>; swap(r: Row, oldV: number): Promise<boolean>; ping(code: string, v: number): void | Promise<void> };
+export type Req = { op: 'create' | 'join' | 'sync' | 'do'; code?: string; token?: string; name?: string; lang?: Lang; intent?: Intent; v?: number };
 const LETTERS = 'BCDFGHJKLMNPQRSTVWXZ';
 const lang = (l: unknown): Lang => (LANG_IDS.includes(l as Lang) ? (l as Lang) : 'en');
 const rand = (n: number) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
@@ -27,7 +27,8 @@ export async function handle(db: Store, q: Req, clock = Date.now): Promise<Recor
         const before = structuredClone(s); try { if (!q.intent || typeof q.intent !== 'object') throw new Rule('bad'); play(s, who, q.intent, now); changed = true; } catch (e) { if (!(e instanceof Rule) && !(e instanceof TypeError)) throw e; error = e instanceof Rule ? e.message : 'bad'; Object.assign(s, before); }
       }
     }
-    if (changed) { s.v = old + 1; row.v = s.v; if (!(await db.swap(row, old))) { await new Promise(r => setTimeout(r, 15 + rand(60))); continue; } await db.ping(code, s.v); }
+    if (changed) { s.v = old + 1; row.v = s.v; if (!(await db.swap(row, old))) { await new Promise(r => setTimeout(r, 15 + rand(60))); continue; } void db.ping(code, s.v); }
+    else if (q.op === 'sync' && q.v === old) return { same: true, now: clock() }; // Nothing new since this device last asked.
     return { ...(q.op === 'join' ? { token } : {}), ...(error ? { error } : {}), view: viewFor(s, who!, clock()) };
   }
   return { error: 'net' };

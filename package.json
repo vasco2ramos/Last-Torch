@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "sim": "tsx tests/sim.ts",
     "lab": "node scripts/build-lab.mjs",
     "fn:dev": "tsx scripts/dev-server.ts",

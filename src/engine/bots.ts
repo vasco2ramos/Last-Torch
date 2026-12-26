@@ -1,10 +1,10 @@
 import { CFG } from './config';
-import type { State, Player, Group, Room, Offer, Mark, Fact } from './types';
+import type { State, Player, Group, Room, Offer, Mark, Fact, Item } from './types';
 import { MARKS, twin } from '../art/marks';
-import { FACTS, ROOMS, rnd, pick, P, living, liveIn, groupOf, isBot, last, canPower, playerIntent, spoilsPot } from './core';
+import { FACTS, ROOMS, rnd, pick, shuffle, P, living, liveIn, groupOf, isBot, last, canPower, peeks, stock, has, playerIntent, spoilsPot } from './core';
 
-const PRIOR: Record<Room, number> = { treasure: 0.24, trapped: 0.18, trap: 0.16, monster: 0.18, shrine: 0.12, empty: 0.12 };
-const WORTH: Record<Room, number> = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -1, shrine: 0.8, empty: 0 };
+const PRIOR: Record<Room, number> = { treasure: 0.36, trapped: 0.24, trap: 0.2, monster: 0.2 };
+const WORTH: Record<Room, number> = { treasure: 2.4, trapped: 1.3, trap: -1.2, monster: -0.6 };
 
 // What a hero bot believes about each door from its own clue, its notes and what others have said.
 function belief(s: State, p: Player, g: Group) {
@@ -42,6 +42,12 @@ export function botPhase(s: State, only?: string) {
       continue;
     }
     switch (s.phase) {
+      case 'shop': {
+        const want = shuffle(s, stock(s)).filter(i => !has(p, i) && !(i === 'elixir' && p.hearts > 2) && !(i === 'sword' && sv)), buy: Item[] = []; let gold = p.gold - (s.campDone ? 0 : rnd(s) < 0.5 ? 1 : 0);
+        if (s.campDone && p.hearts < 3) want.sort((a, b) => +(b === 'elixir') - +(a === 'elixir'));
+        for (const i of want) if (buy.length < CFG.shop.perVisit && CFG.items[i] <= gold && rnd(s) < 0.75) { buy.push(i); gold -= CFG.items[i]; }
+        act(p, { t: 'buy', items: buy }); break;
+      }
       case 'fork': {
         const other = s.calm === 'A' ? 'B' : 'A', l = living(s), weak = l.reduce((a, q) => a + q.hearts, 0) / l.length < 2.5 || p.hearts === 1;
         act(p, { t: 'path', to: rnd(s) < (sv ? 0.2 : weak ? 0.8 : 0.4) ? s.calm : other }); break;
@@ -50,11 +56,11 @@ export function botPhase(s: State, only?: string) {
         if (!g) break;
         // Bots say what they know in words. A servant bends one of its two pieces.
         const c = p.clue; if (!c) break;
-        let saw: Mark = c.mark, fact: Fact = c.fact; const flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'safe', safe: 'blood' };
+        let saw: Mark = c.mark, fact: Fact = c.fact; const flip: Record<Fact, Fact> = { gold: 'nogold', nogold: 'gold', blood: 'quiet', quiet: 'blood' };
         if (sv) { if (rnd(s) < 0.6) fact = flip[fact]; else saw = rnd(s) < 0.6 ? twin(saw) : pick(s, [...MARKS]); }
         if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: 'saw', door: c.door, mark: saw });
         if (sv || rnd(s) < 0.92) s.claims.push({ who: p.id, kind: 'means', mark: c.about, fact });
-        if (p.char === 'scout' && p.uses && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: 'peek', door: Math.floor(rnd(s) * g.doors.length) });
+        if (peeks(p) && (s.stop >= 2 || rnd(s) < 0.4)) act(p, { t: 'peek', door: Math.floor(rnd(s) * g.doors.length) });
         if (p.char === 'merchant' && p.gold >= 1 && mates.length && rnd(s) < 0.75) {
           const b = belief(s, p, g).map(value).map(x => (sv ? -x : x)); const to = pick(s, mates);
           const o = { t: 'offer', to: to.id, amt: Math.min(p.gold, 1 + Math.floor(rnd(s) * 2)), door: b.indexOf(Math.max(...b)) } as const; act(p, o);
@@ -64,6 +70,7 @@ export function botPhase(s: State, only?: string) {
       case 'vote': {
         if (!g) break;
         const v = belief(s, p, g).map(b => (sv && rnd(s) < 0.8 ? -value(b) : value(b)) + rnd(s) * 0.5);
+        if (has(p, 'seal') && rnd(s) < 0.4) act(p, { t: 'seal', on: true });
         const deal = s.offers.find(o => o.to === p.id && o.status === 'yes'); if (deal) v[deal.door] += 1.2;
         if (p.char === 'bard') Object.entries(g.votes).forEach(([id, d]) => { if (id !== p.id) v[d] += 0.35; });
         act(p, { t: 'vote', door: v.indexOf(Math.max(...v)) }); break;

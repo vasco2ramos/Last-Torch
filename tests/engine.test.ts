@@ -6,7 +6,7 @@ import { handle, type Row, type Store } from '../server/handler';
 
 const inv = (s: State) => {
   for (const p of s.players) { expect(p.hearts).toBeGreaterThanOrEqual(0); expect(p.hearts).toBeLessThanOrEqual(CFG.hearts.max); expect(p.gold).toBeGreaterThanOrEqual(0); expect(p.goal).toBeLessThanOrEqual(CFG.goalCap); if (!p.alive) expect(p.gold).toBe(0); }
-  if (living(s).length && s.phase !== 'lobby') expect(s.players.find(p => p.id === s.leader)?.alive ?? s.phase === 'roles').toBe(true);
+  if (living(s).length && s.phase !== 'lobby') expect(s.players.find(p => p.id === s.leader)?.alive ?? ['roles', 'shop'].includes(s.phase)).toBe(true);
 };
 describe('rules', () => {
   it('finishes 400 bot games of every size with valid state throughout', () => { for (let i = 0; i < 400; i++) { const { s } = runGame(i * 31, 4 + (i % 5), 1 + (i % 3), inv); expect(s.phase).toBe('finale'); expect(ranking(s).length).toBe(4 + (i % 5)); } });
@@ -25,10 +25,10 @@ describe('rules', () => {
     const go = (votes: ('A' | 'B')[]) => { const s = createGame(3); votes.forEach((_, i) => addPlayer(s, 'p' + i, 'P' + i, 'en')); play(s, 'host', { t: 'start' }, 0); while (s.phase !== 'fork') play(s, 'host', { t: 'skip' }, 0); const alive = s.players.filter(p => p.alive); alive.forEach((p, i) => play(s, p.id, { t: 'path', to: votes[i] }, 0)); const lead = s.pathVotes[s.leader!]; play(s, 'host', { t: 'skip' }, 0); return { route: s.route, lead, loc: s.groups[0].loc }; };
     expect(go(['A', 'B', 'B', 'B', 'A'])).toMatchObject({ route: 'B', loc: 'b1' }); expect(go(['A', 'A', 'A', 'B', 'B'])).toMatchObject({ route: 'A', loc: 'a1' }); const t = go(['A', 'B', 'A', 'B']); expect(t.route).toBe(t.lead);
   });
-  it('makes the quieter path safer and poorer', () => {
-    const n = { calm: 0, rich: 0 }, bad = { calm: 0, rich: 0 }, gold = { calm: 0, rich: 0 };
-    for (let i = 0; i < 300; i++) runGame(i, 5, 2, s => { if (s.phase === 'clues' && (s.stop === 1 || s.stop === 2)) { const m = s.route === s.calm ? 'calm' : 'rich'; for (const d of s.groups[0].doors) { n[m]++; if (['trap', 'monster', 'trapped'].includes(d.room)) bad[m]++; if (['treasure', 'trapped'].includes(d.room)) gold[m]++; } } });
-    expect(bad.calm / n.calm).toBeLessThan(bad.rich / n.rich - 0.15); expect(gold.calm / n.calm).toBeLessThan(gold.rich / n.rich - 0.1);
+  it('makes the quieter path safer', () => {
+    const n = { calm: 0, rich: 0 }, bad = { calm: 0, rich: 0 };
+    for (let i = 0; i < 300; i++) runGame(i, 5, 2, s => { if (s.phase === 'clues' && (s.stop === 1 || s.stop === 2)) { const m = s.route === s.calm ? 'calm' : 'rich'; for (const d of s.groups[0].doors) { n[m]++; if (['trap', 'monster', 'trapped'].includes(d.room)) bad[m]++; } } });
+    expect(bad.calm / n.calm).toBeLessThan(bad.rich / n.rich - 0.15);
   });
   it('has 1 servant up to 6 players and 2 from 7', () => { for (const [n, k] of [[4, 1], [6, 1], [7, 2], [8, 2]]) expect(runGame(1, n).s.players.filter(p => p.loyalty === 'servant').length).toBe(k); });
   it('only allows repeated characters once all six are taken', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'char', char: 'thief' }, 0); expect(() => play(s, 'b', { t: 'char', char: 'thief' }, 0)).toThrow('taken'); });
@@ -72,6 +72,23 @@ describe('suspense', () => {
     expect(seen.filter(x => x !== 'tie' && x !== 'monster')).toEqual(['tally', 'act', 'opening', 'reveal']);
   });
 });
+describe('shop', () => {
+  const start = () => { const s = createGame(4); for (let i = 0; i < 5; i++) { addPlayer(s, 'p' + i, 'P' + i, 'en'); s.players[i].char = 'bard'; } play(s, 'host', { t: 'start' }, 0); play(s, 'host', { t: 'skip' }, 0); return s; };
+  const to = (s: State, ph: string) => { for (let i = 0; i < 60 && s.phase !== ph; i++) play(s, 'host', { t: 'skip' }, 0); expect(s.phase).toBe(ph); };
+  it('gives everyone gold, then sells what they can afford', () => {
+    const s = start(); expect(s.phase).toBe('shop'); expect(s.players.every(p => p.gold === CFG.gold.start)).toBe(true);
+    expect(() => play(s, 'p0', { t: 'buy', items: ['sword', 'sack'] }, 0)).toThrow('gold'); expect(() => play(s, 'p0', { t: 'buy', items: ['armor', 'armor'] }, 0)).toThrow('bad');
+    play(s, 'p0', { t: 'buy', items: ['armor', 'elixir'] }, 0); play(s, 'p1', { t: 'buy', items: [] }, 0); expect(viewFor(s, 'p1', 0).me!.items).toEqual([]); expect(JSON.stringify(viewFor(s, 'p1', 0))).not.toContain('"bought":["armor"');
+    play(s, 'host', { t: 'skip' }, 0); expect(s.phase).toBe('intro'); expect(s.players[0]).toMatchObject({ gold: 0, hearts: 4, items: ['armor'] }); expect(s.players[1].gold).toBe(5);
+  });
+  it('counts a sealed vote twice, once', () => {
+    const s = start(); play(s, 'p0', { t: 'buy', items: ['seal'] }, 0); to(s, 'vote'); play(s, 'p0', { t: 'seal', on: true }, 0); expect(() => play(s, 'p1', { t: 'seal', on: true }, 0)).toThrow('uses');
+    [2, 2, 1, 1, 0].forEach((d, i) => play(s, 'p' + i, { t: 'vote', door: d }, 0)); if (s.phase === 'vote') play(s, 'host', { t: 'skip' }, 0); expect(s.groups[0].winner).toBe(2); expect(viewFor(s, 'host', 0).groups[0].seals).toEqual(['p0']); expect(s.players[0].items).toEqual([]);
+  });
+  it('lets anyone with a lantern look behind one door', () => { const s = start(); play(s, 'p0', { t: 'buy', items: ['lantern'] }, 0); to(s, 'talk'); play(s, 'p0', { t: 'peek', door: 1 }, 0); expect(s.players[0].notes[0].room).toBe(s.groups[0].doors[1].room); expect(() => play(s, 'p0', { t: 'peek', door: 2 }, 0)).toThrow('uses'); });
+  it('opens again before each boss, without door items before the last one', () => { const s = start(); play(s, 'host', { t: 'skip' }, 0); to(s, 'camp'); play(s, 'host', { t: 'skip' }, 0); expect(s.phase).toBe('shop'); expect(viewFor(s, 'host', 0).shop.length).toBe(6); play(s, 'host', { t: 'skip' }, 0); expect(s.phase).toBe('bossIntro'); play(s, 'host', { t: 'skip' }, 0); to(s, 'camp'); play(s, 'host', { t: 'skip' }, 0); expect(viewFor(s, 'host', 0).shop).toEqual(['armor', 'sword', 'elixir']); });
+  it('lets players rename themselves in the lobby only', () => { const s = createGame(1); addPlayer(s, 'a', 'A', 'en'); addPlayer(s, 'b', 'B', 'en'); play(s, 'a', { t: 'name', name: '  Vasco  ' }, 0); expect(s.players[0].name).toBe('Vasco'); expect(() => play(s, 'b', { t: 'name', name: 'vasco' }, 0)).toThrow('nameTaken'); });
+});
 describe('secrets', () => {
   it('never puts loyalty, clues, unopened rooms or secret glory in another device’s view', () => {
     let checked = 0;
@@ -79,7 +96,7 @@ describe('secrets', () => {
       if (s.phase === 'finale') return;
       for (const who of ['host', ...s.players.map(p => p.id)]) {
         const v = viewFor(s, who, 0), { me, ...pub } = v, txt = JSON.stringify(pub), mine = s.players.find(p => p.id === who);
-        expect(txt).not.toMatch(/loyalty|servant|"clue"|sight|hidden|"notes"|"offers"|"rng"/);
+        expect(txt).not.toMatch(/loyalty|servant|"clue"|sight|hidden|"notes"|"offers"|"rng"|"items"|"bought"/);
         if (who === 'host') expect(me).toBeNull(); else { expect(me!.id).toBe(who); if (mine!.loyalty === 'hero') { expect(me!.sight).toBeNull(); expect(me!.partners).toEqual([]); expect(me!.hidden).toBe(0); } expect(me!.offers.every(o => o.from === who || o.to === who)).toBe(true); }
         const after = ['tally', 'tie', 'act', 'opening', 'reveal'].includes(s.phase);
         for (const g of pub.groups) { if (!after) expect(g.votes).toBeNull(); if (s.phase === 'opening') { expect(g.room).not.toBe('trapped'); expect(JSON.stringify(g.ev)).not.toContain('trapped'); } else if (g.room && s.phase !== 'reveal') expect([s.phase, g.room]).toEqual(['monster', 'monster']); }

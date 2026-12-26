@@ -43,6 +43,10 @@ Each door has a carved mark. Every player sees one mark on one door, and knows w
 
 There are 4 doors, or 3 when fewer than 4 players are alive. After the vote, the TV counts it one hero at a time, then walks the party to the door before it opens. Those scenes are timed by `src/engine/pace.ts`; thinking time is in `src/engine/config.ts`, and the host's relaxed pace doubles it.
 
+Everyone starts with 5 gold. A shop opens before the first floor and before every boss; purchases are private. Items and prices are in `CFG.items`.
+
+The narrator's clips are in `public/voice`, made by `scripts/voice` (see its README for voices and licences).
+
 Each character has an everyday ability and one fight power per floor, for a monster room or a boss round.
 
 ## Changing the rules
